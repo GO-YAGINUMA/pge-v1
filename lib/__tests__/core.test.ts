@@ -1,0 +1,175 @@
+import { describe, expect, it } from "vitest";
+import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, sanitizePlan } from "@/lib/memo";
+import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative } from "@/lib/ops";
+import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
+import { initiativeStall, stallOf } from "@/lib/stagnation";
+import { exportJson, parseImport } from "@/lib/storage";
+import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab } from "@/lib/view";
+
+const NOW = "2026-12-29T10:00:00+09:00";
+const TODAY = "2026-12-29";
+
+describe("滞留アラート（営業日）", () => {
+  it("5営業日で鈍化、7営業日で頓挫リスク", () => {
+    // 1/4（月）更新 → 1/11 は成人の日。1/5〜1/8 の4営業日 + 1/12 で5営業日
+    expect(stallOf({ status: "in_progress", updated_at: "2027-01-04T09:00:00+09:00", due: null }, "2027-01-11").level).toBe("ok");
+    expect(stallOf({ status: "in_progress", updated_at: "2027-01-04T09:00:00+09:00", due: null }, "2027-01-12").level).toBe("slowing");
+    expect(stallOf({ status: "in_progress", updated_at: "2027-01-04T09:00:00+09:00", due: null }, "2027-01-14").level).toBe("stalled");
+  });
+  it("年末年始は数えない", () => {
+    // 12/25（金）更新 → 12/28（月）で1営業日、年末年始を挟んで 1/4〜1/7 で5営業日
+    expect(stallOf({ status: "in_progress", updated_at: "2026-12-25T18:00:00+09:00", due: null }, "2027-01-06").idle_days).toBe(4);
+    expect(stallOf({ status: "in_progress", updated_at: "2026-12-25T18:00:00+09:00", due: null }, "2027-01-07").level).toBe("slowing");
+  });
+  it("期限超過は頓挫リスク。完了・保留は判定しない", () => {
+    expect(stallOf({ status: "not_started", updated_at: NOW, due: "2026-12-28" }, TODAY)).toMatchObject({ level: "stalled", overdue: true });
+    expect(stallOf({ status: "done", updated_at: "2026-01-01", due: "2026-02-01" }, TODAY).level).toBe("ok");
+    expect(stallOf({ status: "on_hold", updated_at: "2026-01-01", due: null }, TODAY).level).toBe("ok");
+  });
+  it("親プロジェクトは配下のタスクのいちばん悪い判定を受け継ぐ", () => {
+    let data = buildSeed("2027-01-04T09:00:00+09:00");
+    data = addTask(data, "ini_maestro_beta", "要件の確定", "2027-01-04T09:00:00+09:00", { due_date: "2027-01-05" });
+    const ini = data.initiatives.find((i) => i.initiative_id === "ini_maestro_beta")!;
+    const s = initiativeStall(ini, data.initiative_tasks, "2027-01-06");
+    expect(s.level).toBe("stalled");
+    expect(s.own.level).toBe("ok");
+    expect(s.reason).toContain("要件の確定");
+  });
+  it("初期データは今日の時点でアラートなし", () => {
+    const data = buildSeed(NOW);
+    expect(countAlerts(data, "all", TODAY)).toEqual({ stalled: 0, slowing: 0 });
+  });
+});
+
+describe("タスクの操作", () => {
+  it("タスクを動かすと親プロジェクトの最終更新が進む", () => {
+    let data = buildSeed(NOW);
+    data = addTask(data, "ini_corp_plan", "数字の締め", NOW, {}, "t1");
+    data = toggleTaskDone(data, "t1", "2027-01-20T10:00:00+09:00");
+    expect(data.initiative_tasks[0].status).toBe("done");
+    expect(data.initiatives.find((i) => i.initiative_id === "ini_corp_plan")!.updated_at).toBe("2027-01-20T10:00:00+09:00");
+  });
+});
+
+describe("マルチ掲出", () => {
+  const data = buildSeed(NOW);
+  it("連携に入っているカテゴリーのタブにも出す", () => {
+    const poc = data.initiatives.find((i) => i.initiative_id === "ini_maestro_poc")!;
+    expect(initiativeInTab(poc, CATEGORY.maestro)).toBe(true);
+    expect(initiativeInTab(poc, CATEGORY.cashier)).toBe(true);
+    expect(initiativeInTab(poc, CATEGORY.corporate)).toBe(false);
+    expect(collaborationLabel(poc, data)).toBe("連携: MAeSTRO ⇄ CASHIER");
+  });
+  it("カテゴリーのタブでは「他カテゴリーからの連携」の行にまとめる", () => {
+    const groups = buildRoadmap(data, CATEGORY.cashier);
+    const borrowed = groups[0].rows.find((r) => r.borrowed)!;
+    expect(borrowed.initiatives.map((i) => i.initiative_id)).toEqual(["ini_maestro_poc"]);
+  });
+  it("主幹は連携に重ねない", () => {
+    const d = createInitiative(
+      data,
+      {
+        title: "x",
+        description: "",
+        lead_category_id: CATEGORY.maestro,
+        lane_id: LANE.maestroDev,
+        collaborator_category_ids: [CATEGORY.maestro, CATEGORY.cashier],
+        status: "not_started",
+        ball_holder_id: null,
+        start_date: "2027-01-01",
+        end_date: "2027-01-31",
+      },
+      NOW,
+      "x1",
+    );
+    expect(d.initiatives.at(-1)!.collaborator_category_ids).toEqual([CATEGORY.cashier]);
+    const moved = updateInitiative(d, "x1", { lead_category_id: CATEGORY.cashier, lane_id: LANE.cashier }, NOW);
+    expect(moved.initiatives.at(-1)!.collaborator_category_ids).toEqual([]);
+  });
+  it("使われているカテゴリーは消せない", () => {
+    expect(deleteCategory(data, CATEGORY.maestro).categories.length).toBe(3);
+  });
+});
+
+describe("日付の読み取り（今日 2026-12-29）", () => {
+  it.each([
+    ["5月", "2027-05-01", "2027-05-31"],
+    ["5月中旬〜下旬", "2027-05-11", "2027-05-31"],
+    ["5月上旬", "2027-05-01", "2027-05-10"],
+    ["3/10〜4/30", "2027-03-10", "2027-04-30"],
+    ["5月15日", "2027-05-15", "2027-05-15"],
+    ["12月中旬", "2026-12-11", "2026-12-20"],
+    ["12月〜2月", "2026-12-01", "2027-02-28"],
+    ["2028年1月", "2028-01-01", "2028-01-31"],
+    ["５／１０〜２０", "2027-05-10", "2027-05-20"],
+  ])("%s", (text, start, end) => {
+    expect(parseDateSpan(`・${text} 何か`, TODAY)).toMatchObject({ start, end });
+  });
+});
+
+describe("メモの簡易パース", () => {
+  const data = buildSeed(NOW);
+  const ctx = buildMemoContext(data, TODAY);
+  const items = parseMemoFallback("・マエストロ 5月 展示会●●出展決定\n・マエストロ6月 大阪営業\n・経企 5月中旬〜下旬 福岡出張\n", ctx);
+
+  it("例の3行", () => {
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ kind: "milestone", category_id: CATEGORY.maestro, start_date: "2027-05-01", action: "create" });
+    expect(items[1]).toMatchObject({
+      kind: "project",
+      category_id: CATEGORY.maestro,
+      lane_id: LANE.maestroMrk,
+      start_date: "2027-06-01",
+      end_date: "2027-06-30",
+      title: "大阪営業",
+    });
+    expect(items[2]).toMatchObject({
+      kind: "project",
+      category_id: CATEGORY.corporate,
+      lane_id: LANE.corpTrip,
+      start_date: "2027-05-11",
+      end_date: "2027-05-31",
+      title: "福岡出張",
+    });
+  });
+  it("既存と似ていれば変更にする", () => {
+    const [x] = parseMemoFallback("マエストロ 開発 本リリース最終調整・本番公開 5/6〜5/25", ctx);
+    expect(x).toMatchObject({ action: "update", target_id: "ini_maestro_release", start_date: "2027-05-06", end_date: "2027-05-25" });
+  });
+  it("反映すると新規3件", () => {
+    const r = applyMemoPlan(data, items, NOW);
+    expect(r.created).toBe(3);
+    expect(r.data.milestones).toHaveLength(4);
+    expect(r.data.initiatives).toHaveLength(10);
+  });
+  it("LLM の答えの知らない ID・壊れた日付を直す", () => {
+    const fixed = sanitizePlan(
+      { items: [{ action: "update", target_id: "nope", kind: "project", title: "a", category_id: "zzz", lane_id: "zzz", start_date: "2027-13-01", end_date: "2027-02-01" }] },
+      ctx,
+    );
+    expect(fixed[0]).toMatchObject({ action: "create", target_id: null, category_id: CATEGORY.maestro, lane_id: LANE.maestroDev, start_date: "2027-02-01" });
+  });
+});
+
+describe("JSON の書き出し・取り込み", () => {
+  it("往復して同じ中身", () => {
+    const data = addTask(buildSeed(NOW), "ini_corp_plan", "t", NOW);
+    const r = parseImport(exportJson(data));
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.data.initiatives).toEqual(data.initiatives);
+      expect(r.data.initiative_tasks).toEqual(data.initiative_tasks);
+    }
+  });
+  it("壊れたものは取り込まない", () => {
+    expect(parseImport("{").ok).toBe(false);
+    expect(parseImport(JSON.stringify({ schema_version: 1 })).ok).toBe(false);
+    const bad = buildSeed(NOW);
+    bad.initiatives[0].lane_id = "nope";
+    expect(parseImport(JSON.stringify(bad))).toMatchObject({ ok: false });
+  });
+  it("PII らしい項目を持たない", () => {
+    const text = exportJson(buildSeed(NOW));
+    expect(text).not.toMatch(/email|phone|電話|@/i);
+  });
+});

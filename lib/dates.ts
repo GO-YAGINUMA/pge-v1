@@ -1,0 +1,71 @@
+/** 日付の小道具。すべて日本時間で扱う（"YYYY-MM-DD"） */
+
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** 今の日時を日本時間の ISO 文字列で（例: "2026-12-29T11:40:12+09:00"） */
+export function nowJst(now: Date = new Date()): string {
+  const j = new Date(now.getTime() + JST_OFFSET_MS);
+  return (
+    `${j.getUTCFullYear()}-${pad(j.getUTCMonth() + 1)}-${pad(j.getUTCDate())}` +
+    `T${pad(j.getUTCHours())}:${pad(j.getUTCMinutes())}:${pad(j.getUTCSeconds())}+09:00`
+  );
+}
+
+/** 今日（日本時間） */
+export function todayJst(now: Date = new Date()): string {
+  return nowJst(now).slice(0, 10);
+}
+
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** その月の日数 */
+export function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function monthStart(year: number, month: number): string {
+  return `${year}-${pad(month)}-01`;
+}
+
+export function monthEnd(year: number, month: number): string {
+  return `${year}-${pad(month)}-${pad(daysInMonth(year, month))}`;
+}
+
+/** "2027-03" に n か月足す */
+export function addMonths(ym: string, n: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const idx = y * 12 + (m - 1) + n;
+  return `${Math.floor(idx / 12)}-${pad((idx % 12) + 1)}`;
+}
+
+/** 2つの日付の差（日数。b − a） */
+export function diffDays(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+}
+
+/** 画面の表記：2027/03/15 */
+export function fmtDate(date: string | null | undefined): string {
+  if (!date) return "―";
+  return date.slice(0, 10).replaceAll("-", "/");
+}
+
+/** 画面の表記：3/15 */
+export function fmtShort(date: string | null | undefined): string {
+  if (!date) return "―";
+  const [, m, d] = date.slice(0, 10).split("-");
+  return `${Number(m)}/${Number(d)}`;
+}
+
+export function isValidDate(s: unknown): s is string {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}

@@ -1,0 +1,73 @@
+@import url("https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&display=swap");
+@import "tailwindcss";
+
+/*
+ * 仮配色（PoC 001 と同じ）。白・グレー基調、アクセントは黄橙。
+ * 滞留アラートの色（黄・赤）は、必ず文字（鈍化・頓挫リスク）と一緒に出す。
+ */
+:root {
+  --ink: #1f1d1a;
+  --ink-muted: #6b665f;
+  --surface: #ffffff;
+  --surface-sub: #f6f4f0;
+  --line: #e4e0d9;
+  --accent: #f29d12;
+  --accent-strong: #c97700;
+
+  --health-red: #d23f31;
+  --health-red-bg: #fdecea;
+  --health-yellow: #b98900;
+  --health-yellow-bg: #fff6d6;
+  --health-green: #2f8a4c;
+  --health-green-bg: #e8f5ec;
+  --health-none: #8a857d;
+  --health-none-bg: #f1efeb;
+}
+
+@theme inline {
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-surface: var(--surface);
+  --color-surface-sub: var(--surface-sub);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-health-red: var(--health-red);
+  --color-health-red-bg: var(--health-red-bg);
+  --color-health-yellow: var(--health-yellow);
+  --color-health-yellow-bg: var(--health-yellow-bg);
+  --color-health-green: var(--health-green);
+  --color-health-green-bg: var(--health-green-bg);
+  --color-health-none: var(--health-none);
+  --color-health-none-bg: var(--health-none-bg);
+  --font-sans: "Zen Kaku Gothic New", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+}
+
+body {
+  background: var(--surface-sub);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "palt";
+}
+
+/* フォーム部品の共通の見た目（components 層に置き、w-auto などのユーティリティで上書きできるようにする） */
+@layer components {
+  .input {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    padding: 5px 8px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .input:focus {
+    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 0;
+    border-color: var(--accent);
+  }
+  .input-sm {
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+}

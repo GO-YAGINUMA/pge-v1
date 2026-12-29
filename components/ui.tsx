@@ -1,0 +1,225 @@
+"use client";
+
+/** 画面で使い回す小さな部品 */
+import { useState, type ReactNode } from "react";
+import { STALL_LABEL, type Stall, type StallLevel } from "@/lib/stagnation";
+import type { Category, PgeData, WorkStatus } from "@/lib/types";
+import { WORK_STATUSES, WORK_STATUS_LABEL } from "@/lib/types";
+
+export function cx(...xs: (string | false | null | undefined)[]): string {
+  return xs.filter(Boolean).join(" ");
+}
+
+export function Button({
+  children,
+  onClick,
+  variant = "ghost",
+  size = "md",
+  type = "button",
+  disabled,
+  title,
+  className,
+}: {
+  children: ReactNode;
+  onClick?: () => void;
+  variant?: "primary" | "ghost" | "danger" | "plain";
+  size?: "sm" | "md";
+  type?: "button" | "submit";
+  disabled?: boolean;
+  title?: string;
+  className?: string;
+}) {
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      className={cx(
+        "inline-flex items-center justify-center gap-1 rounded-md font-bold transition disabled:cursor-not-allowed disabled:opacity-40",
+        size === "sm" ? "px-2 py-0.5 text-xs" : "px-3 py-1.5 text-[13px]",
+        variant === "primary" && "bg-accent text-white hover:bg-accent-strong",
+        variant === "ghost" && "border border-line bg-surface text-ink hover:bg-surface-sub",
+        variant === "danger" && "border border-health-red/40 bg-surface text-health-red hover:bg-health-red-bg",
+        variant === "plain" && "text-ink-muted hover:bg-surface-sub hover:text-ink",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export const STALL_STYLE: Record<StallLevel, { bar: string; chip: string; icon: string }> = {
+  ok: { bar: "", chip: "bg-health-green-bg text-health-green", icon: "" },
+  slowing: { bar: "border-health-yellow bg-health-yellow-bg", chip: "bg-health-yellow-bg text-health-yellow", icon: "🟡" },
+  stalled: { bar: "border-health-red bg-health-red-bg", chip: "bg-health-red-bg text-health-red", icon: "🔴" },
+};
+
+/** 滞留アラートのバッジ（色だけでなく文字でも示す） */
+export function StallBadge({ stall, withReason = true }: { stall: Stall; withReason?: boolean }) {
+  if (stall.level === "ok") return null;
+  const s = STALL_STYLE[stall.level];
+  return (
+    <span className={cx("inline-flex flex-wrap items-center gap-x-1 rounded px-1.5 py-0.5 text-[11px] font-bold", s.chip)} title={stall.reason}>
+      <span className="whitespace-nowrap">
+        <span aria-hidden>{s.icon}</span> {STALL_LABEL[stall.level]}
+      </span>
+      {withReason && stall.reason && <span className="font-normal">・{stall.reason}</span>}
+    </span>
+  );
+}
+
+export function CategoryTag({ category, small }: { category: Category | undefined; small?: boolean }) {
+  if (!category) return null;
+  return (
+    <span
+      className={cx("inline-flex items-center rounded font-bold", small ? "px-1 py-0 text-[10px]" : "px-1.5 py-0.5 text-[11px]")}
+      style={{ color: category.color, background: `${category.color}18`, border: `1px solid ${category.color}40` }}
+    >
+      {category.short_name}
+    </span>
+  );
+}
+
+export const STATUS_STYLE: Record<WorkStatus, string> = {
+  not_started: "bg-surface-sub text-ink-muted",
+  in_progress: "bg-[#e8f0fb] text-[#2c5ea8]",
+  waiting: "bg-[#f3ecfb] text-[#7140b0]",
+  on_hold: "bg-[#efefef] text-[#777]",
+  done: "bg-health-green-bg text-health-green",
+};
+
+export function StatusChip({ status }: { status: WorkStatus }) {
+  return <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-bold", STATUS_STYLE[status])}>{WORK_STATUS_LABEL[status]}</span>;
+}
+
+export function StatusSelect({ value, onChange, small }: { value: WorkStatus; onChange: (s: WorkStatus) => void; small?: boolean }) {
+  return (
+    <select className={cx("input", small && "input-sm", "w-auto")} value={value} onChange={(e) => onChange(e.target.value as WorkStatus)}>
+      {WORK_STATUSES.map((s) => (
+        <option key={s} value={s}>
+          {WORK_STATUS_LABEL[s]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const NEW_MEMBER = "__new__";
+
+/** ボール保持者のプルダウン（メンバーのマスターから選ぶ。その場で新しい人も足せる） */
+export function MemberSelect({
+  data,
+  value,
+  onChange,
+  onAddMember,
+  small,
+  allowEmpty = true,
+}: {
+  data: PgeData;
+  value: string | null;
+  onChange: (id: string | null) => void;
+  onAddMember: (name: string) => void;
+  small?: boolean;
+  allowEmpty?: boolean;
+}) {
+  const members = [...data.members].sort((a, b) => a.sort_order - b.sort_order);
+  return (
+    <select
+      className={cx("input", small && "input-sm", "w-auto max-w-full")}
+      value={value ?? ""}
+      onChange={(e) => {
+        const v = e.target.value;
+        if (v === NEW_MEMBER) {
+          const name = window.prompt("新しいメンバーの名前")?.trim();
+          if (name) onAddMember(name);
+          return;
+        }
+        onChange(v || null);
+      }}
+    >
+      {allowEmpty && <option value="">未設定</option>}
+      {members.map((m) => (
+        <option key={m.member_id} value={m.member_id}>
+          {m.name}
+          {m.affiliation ? `（${m.affiliation}）` : ""}
+        </option>
+      ))}
+      <option value={NEW_MEMBER}>＋ 新しいメンバーを追加…</option>
+    </select>
+  );
+}
+
+/** 入力中は手元で持ち、確定（フォーカスが外れる・Enter）したときだけ保存する文字入力 */
+export function CommitInput({
+  value,
+  onCommit,
+  className,
+  placeholder,
+  multiline,
+  ariaLabel,
+}: {
+  value: string;
+  onCommit: (v: string) => void;
+  className?: string;
+  placeholder?: string;
+  multiline?: boolean;
+  ariaLabel?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  // 外から値が変わったら（別の画面・別のタブでの変更）手元の下書きもそろえる
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    setDraft(value);
+  }
+  const commit = () => {
+    if (draft !== value) onCommit(draft);
+  };
+  if (multiline) {
+    return (
+      <textarea
+        aria-label={ariaLabel}
+        className={cx("input min-h-16", className)}
+        value={draft}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+      />
+    );
+  }
+  return (
+    <input
+      aria-label={ariaLabel}
+      className={cx("input", className)}
+      value={draft}
+      placeholder={placeholder}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") setDraft(value);
+      }}
+    />
+  );
+}
+
+export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[11px] font-bold text-ink-muted">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[11px] text-ink-muted">{hint}</span>}
+    </label>
+  );
+}
+
+export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="mb-2 flex items-center justify-between gap-2">
+      <h3 className="text-[13px] font-bold">{children}</h3>
+      {right}
+    </div>
+  );
+}
