@@ -3,15 +3,17 @@
 /**
  * ロードマップ（/roadmap）：月次タイムラインに、マイルストーン（◆＋縦線）と親プロジェクトの期間バーをレーン別に描く。
  * バーの色は滞留アラートと同期（🟡鈍化・🔴頓挫リスク）。バーを押すと右から詳細ドロワー、つかんで動かすと期間を変える（端は開始日・終了日だけ）。
+ * マイルストーンも、つかんで動かすと日付を変える。
  */
 import { ChevronLeft, ChevronRight, Diamond, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useDayDrag } from "@/components/roadmap/useDayDrag";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
 import { Button, STALL_STYLE, cx } from "@/components/ui";
 import { textColor } from "@/lib/color";
-import { addMonths, diffDays, dragDates, fmtShort, monthEnd, monthStart, type DragMode } from "@/lib/dates";
-import { updateInitiative } from "@/lib/ops";
+import { addMonths, diffDays, dragDate, dragDates, fmtShort, monthEnd, monthStart, type DragMode } from "@/lib/dates";
+import { updateInitiative, updateMilestone } from "@/lib/ops";
 import { STALL_LABEL, type InitiativeStall } from "@/lib/stagnation";
 import type { Initiative, Milestone, PgeData } from "@/lib/types";
 import { ALL_TAB_LABEL, buildRoadmap, categoryOf, countAlerts, memberName, placeBars, stallMap, textWidth } from "@/lib/view";
@@ -79,6 +81,22 @@ export function RoadmapView() {
         // ほかに変えていなければ、最終更新日も元に戻す（滞留の数え方を変えないため）
         const untouched = d.initiatives.some((i) => i.initiative_id === id && i.updated_at === stamp);
         return updateInitiative(d, id, { start_date, end_date }, untouched ? updated_at : now);
+      }),
+    );
+  };
+
+  const changeMilestoneDate = (ms: Milestone, next: string) => {
+    const { milestone_id: id, date, updated_at } = ms;
+    let stamp = "";
+    const ok = update((d, now) => {
+      stamp = now;
+      return updateMilestone(d, id, { date: next }, now);
+    });
+    if (!ok) return;
+    notify(`◆「${ms.title}」を ${fmtShort(date)} から ${fmtShort(next)} に変えました`, () =>
+      update((d, now) => {
+        const untouched = d.milestones.some((m) => m.milestone_id === id && m.updated_at === stamp);
+        return updateMilestone(d, id, { date }, untouched ? updated_at : now);
       }),
     );
   };
@@ -189,8 +207,8 @@ export function RoadmapView() {
               </div>
 
               <div className="relative">
-                {/* マイルストーンの行（◆と名前）。縦線はこのカテゴリーのレーン全体に引く */}
-                <MilestoneRow milestones={g.milestones} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
+                {/* マイルストーンの行（◆と名前）。縦線はこのカテゴリーのレーン全体に引く（この div を基準に置く） */}
+                <MilestoneRow milestones={g.milestones} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} dayPx={timelineW / total} onDate={changeMilestoneDate} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
 
                 {g.rows.map((row) => {
                   const bars = placeBars(row.initiatives, barSpan, (i) => barLabelWidth(i, data, stalls.get(i.initiative_id)!, row.borrowed), timelineW);
@@ -234,17 +252,6 @@ export function RoadmapView() {
                     </div>
                   );
                 })}
-
-                {g.milestones
-                  .filter((m) => m.date >= rangeStart && m.date <= rangeEnd)
-                  .map((m) => (
-                    <div
-                      key={m.milestone_id}
-                      aria-hidden
-                      className="pointer-events-none absolute bottom-0 top-[4px] z-[1] border-l-2 border-dashed"
-                      style={{ left: at(pos(m.date)), borderColor: `${g.category.color}99` }}
-                    />
-                  ))}
               </div>
             </section>
           ))}
@@ -279,6 +286,8 @@ function MilestoneRow({
   rangeStart,
   rangeEnd,
   color,
+  dayPx,
+  onDate,
   onOpen,
 }: {
   milestones: Milestone[];
@@ -287,6 +296,9 @@ function MilestoneRow({
   rangeStart: string;
   rangeEnd: string;
   color: string;
+  /** 1日の幅（px） */
+  dayPx: number;
+  onDate: (m: Milestone, next: string) => void;
   onOpen: (id: string) => void;
 }) {
   const visible = milestones.filter((m) => m.date >= rangeStart && m.date <= rangeEnd);
@@ -294,24 +306,72 @@ function MilestoneRow({
   const placed = stackMilestones(visible, pos);
   const lines = Math.max(1, ...placed.map((p) => p.line + 1));
   return (
-    <div className="relative flex" style={{ height: lines * MS_LINE_H + 4 }}>
+    <div className="flex" style={{ height: lines * MS_LINE_H + 4 }}>
       <div className="shrink-0 border-r border-line px-3 pt-1 text-[11px] text-ink-muted" style={{ width: LABEL_W }}>
         ◆ マイルストーン{hidden > 0 && <span className="ml-1">（範囲外 {hidden}）</span>}
       </div>
       {placed.map(({ m, line }) => (
-        <button
-          key={m.milestone_id}
-          type="button"
-          onClick={() => onOpen(m.milestone_id)}
-          className="absolute z-[6] flex -translate-x-[6px] items-center gap-1 whitespace-nowrap rounded bg-surface/90 px-0.5 text-[11px] font-bold hover:bg-surface-sub"
-          style={{ left: at(pos(m.date)), top: 3 + line * MS_LINE_H, color: textColor(color) }}
-          title={`${m.date.replaceAll("-", "/")} ${m.title}`}
-        >
-          <span className="inline-block h-[11px] w-[11px] rotate-45 border-2 border-white shadow" style={{ background: color }} aria-hidden />
-          {fmtShort(m.date)} {m.title}
-        </button>
+        <MilestoneMark key={m.milestone_id} ms={m} top={3 + line * MS_LINE_H} left={(d) => at(pos(d))} rangeStart={rangeStart} rangeEnd={rangeEnd} color={color} dayPx={dayPx} onDate={(next) => onDate(m, next)} onOpen={() => onOpen(m.milestone_id)} />
       ))}
     </div>
+  );
+}
+
+/** ◆と名前・縦の点線。動かしている間は、点線も一緒に動く（段は離すまで変えない） */
+function MilestoneMark({
+  ms,
+  top,
+  left,
+  rangeStart,
+  rangeEnd,
+  color,
+  dayPx,
+  onDate,
+  onOpen,
+}: {
+  ms: Milestone;
+  top: number;
+  left: (d: string) => string;
+  rangeStart: string;
+  rangeEnd: string;
+  color: string;
+  dayPx: number;
+  onDate: (next: string) => void;
+  onOpen: () => void;
+}) {
+  const moved = (days: number) => dragDate(ms.date, days, rangeStart, rangeEnd);
+  const { moving, handlers } = useDayDrag(
+    dayPx,
+    () => "move" as const,
+    (_, days) => {
+      const next = moved(days);
+      if (next !== ms.date) onDate(next);
+    },
+    onOpen,
+  );
+  const date = moving ? moved(moving.days) : ms.date;
+  return (
+    <>
+      <button
+        type="button"
+        {...handlers}
+        className={cx(
+          "absolute flex -translate-x-[6px] select-none items-center gap-1 whitespace-nowrap rounded px-0.5 text-[11px] font-bold",
+          moving ? "z-[9] cursor-grabbing bg-surface shadow-lg" : "z-[6] cursor-pointer bg-surface/90 hover:bg-surface-sub",
+        )}
+        style={{ left: left(date), top, color: textColor(color) }}
+        title={moving ? undefined : `${ms.date.replaceAll("-", "/")} ${ms.title}`}
+      >
+        {moving && (
+          <span role="status" className="absolute -top-6 left-0 rounded bg-ink px-1.5 py-0.5 text-[11px] font-bold text-white">
+            {fmtShort(ms.date)} → {fmtShort(date)}
+          </span>
+        )}
+        <span className="inline-block h-[11px] w-[11px] rotate-45 border-2 border-white shadow" style={{ background: color }} aria-hidden />
+        {fmtShort(date)} {ms.title}
+      </button>
+      <div aria-hidden className="pointer-events-none absolute bottom-0 top-[4px] z-[1] border-l-2 border-dashed" style={{ left: left(date), borderColor: moving ? color : `${color}99` }} />
+    </>
   );
 }
 
@@ -370,42 +430,18 @@ function Bar({
   onDates: (next: { start_date: string; end_date: string }) => void;
   onOpen: () => void;
 }) {
-  const [drag, setDrag] = useState<{ x: number; mode: DragMode; days: number; moved: boolean } | null>(null);
-  /** 動かした直後のクリックでドロワーを開かないための印 */
-  const skipClick = useRef(false);
-  const dragging = drag?.moved ?? false;
-
-  // Esc で取りやめる
-  useEffect(() => {
-    if (!dragging) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrag(null);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [dragging]);
-
-  const daysAt = (e: PointerEvent) => (drag ? Math.round((e.clientX - drag.x) / dayPx) : 0);
-  const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
-    skipClick.current = false;
-    // 指での操作は、画面の横スクロールを優先する
-    if (e.button !== 0 || e.pointerType === "touch") return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const mode = ((e.target as HTMLElement).dataset.edge as DragMode | undefined) ?? "move";
-    setDrag({ x: e.clientX, mode, days: 0, moved: false });
-  };
-  const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
-    if (!drag || (!drag.moved && Math.abs(e.clientX - drag.x) < 4)) return;
-    skipClick.current = true;
-    setDrag({ ...drag, days: daysAt(e), moved: true });
-  };
-  const onPointerUp = (e: PointerEvent<HTMLButtonElement>) => {
-    if (drag?.moved) {
-      const next = dragDates(saved.start_date, saved.end_date, drag.mode, daysAt(e));
+  const { moving, handlers } = useDayDrag<DragMode>(
+    dayPx,
+    (el) => (el.dataset.edge as DragMode | undefined) ?? "move",
+    (mode, days) => {
+      const next = dragDates(saved.start_date, saved.end_date, mode, days);
       if (next.start_date !== saved.start_date || next.end_date !== saved.end_date) onDates(next);
-    }
-    setDrag(null);
-  };
+    },
+    onOpen,
+  );
+  const dragging = moving !== null;
 
-  const ini = drag?.moved ? { ...saved, ...dragDates(saved.start_date, saved.end_date, drag.mode, drag.days) } : saved;
+  const ini = moving ? { ...saved, ...dragDates(saved.start_date, saved.end_date, moving.mode, moving.days) } : saved;
   const cat = categoryOf(data, ini.lead_category_id);
   const color = cat?.color ?? "#888";
   const left = pos(ini.start_date < rangeStart ? rangeStart : ini.start_date);
@@ -428,14 +464,7 @@ function Bar({
   return (
     <button
       type="button"
-      onClick={() => {
-        if (skipClick.current) skipClick.current = false;
-        else onOpen();
-      }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={() => setDrag(null)}
+      {...handlers}
       title={dragging ? undefined : label}
       className={cx(
         "absolute flex h-[28px] select-none items-center gap-1 whitespace-nowrap rounded-md border px-2 text-left text-[12px] hover:z-[7]",
@@ -488,7 +517,7 @@ function Legend() {
       <span>🔴 頓挫リスク：期限超過か7営業日以上（配下のタスクも含む）</span>
       <span>点線の枠：他カテゴリーが主幹で、連携として出ている案件</span>
       <span>‹ › 表示範囲の外に続く</span>
-      <span>バーをつかむと期間を動かせます（端は開始日・終了日だけ）</span>
+      <span>バーをつかむと期間を動かせます（端は開始日・終了日だけ）。◆もつかむと日付を動かせます</span>
     </div>
   );
 }

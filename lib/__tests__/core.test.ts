@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan } from "@/lib/memo";
 import { contrast, textColor } from "@/lib/color";
-import { dragDates } from "@/lib/dates";
+import { dragDate, dragDates } from "@/lib/dates";
 import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative } from "@/lib/ops";
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { initiativeStall, stallOf } from "@/lib/stagnation";
@@ -225,5 +225,11 @@ describe("バーのドラッグ", () => {
     expect(dragDates("2027-01-05", "2027-01-10", "start", 99)).toEqual({ start_date: "2027-01-10", end_date: "2027-01-10" });
     expect(dragDates("2027-01-05", "2027-01-10", "end", -99)).toEqual({ start_date: "2027-01-05", end_date: "2027-01-05" });
     expect(dragDates("2027-01-05", "2027-01-10", "end", 3)).toEqual({ start_date: "2027-01-05", end_date: "2027-01-13" });
+  });
+  it("マイルストーンは1日単位で動き、表示している範囲で止まる", () => {
+    expect(dragDate("2027-03-15", 7, "2027-01-01", "2027-06-30")).toBe("2027-03-22");
+    expect(dragDate("2027-03-15", -20, "2027-01-01", "2027-06-30")).toBe("2027-02-23");
+    expect(dragDate("2027-03-15", 999, "2027-01-01", "2027-06-30")).toBe("2027-06-30");
+    expect(dragDate("2027-03-15", -999, "2027-01-01", "2027-06-30")).toBe("2027-01-01");
   });
 });

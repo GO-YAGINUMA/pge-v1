@@ -65,6 +65,12 @@ export function dragDates(start: string, end: string, mode: DragMode, days: numb
   return { start_date: start, end_date: next < start ? start : next };
 }
 
+/** マイルストーンを days 日ぶん動かした後の日付。見えなくならないように、表示している範囲（min〜max）で止める */
+export function dragDate(date: string, days: number, min: string, max: string): string {
+  const next = addDays(date, days);
+  return next < min ? min : next > max ? max : next;
+}
+
 /** 画面の表記：2027/03/15 */
 export function fmtDate(date: string | null | undefined): string {
   if (!date) return "―";
