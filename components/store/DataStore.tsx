@@ -64,7 +64,8 @@ interface StoreValue {
   update: (fn: (data: PgeData, now: string) => PgeData) => void;
   /** データを丸ごと入れ替える（取り込み・初期化） */
   replace: (data: PgeData) => void;
-  notify: (text: string) => void;
+  /** 画面の下のお知らせ。undo を渡すと「元に戻す」を付ける */
+  notify: (text: string, undo?: () => void) => void;
   saveError: boolean;
 }
 
@@ -79,6 +80,7 @@ export function useStore(): StoreValue {
 interface Toast {
   id: number;
   text: string;
+  undo?: () => void;
 }
 let toastSeq = 0;
 
@@ -90,10 +92,10 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
 
   const update = useCallback((fn: (d: PgeData, now: string) => PgeData) => setCurrent(fn(ensureLoaded(), nowJst())), []);
   const replace = useCallback((next: PgeData) => setCurrent(next), []);
-  const notify = useCallback((text: string) => {
+  const notify = useCallback((text: string, undo?: () => void) => {
     const id = ++toastSeq;
-    setToasts((t) => [...t, { id, text }]);
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500);
+    setToasts((t) => [...t, { id, text, undo }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), undo ? 8000 : 3500);
   }, []);
 
   const value = useMemo(
@@ -112,6 +114,18 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div key={t.id} role="status" className="rounded-full bg-ink px-4 py-2 text-sm text-white shadow-lg">
             {t.text}
+            {t.undo && (
+              <button
+                type="button"
+                className="pointer-events-auto ml-3 font-bold text-accent underline underline-offset-2"
+                onClick={() => {
+                  t.undo?.();
+                  setToasts((cur) => cur.filter((x) => x.id !== t.id));
+                }}
+              >
+                元に戻す
+              </button>
+            )}
           </div>
         ))}
       </div>

@@ -2,15 +2,16 @@
 
 /**
  * ロードマップ（/roadmap）：月次タイムラインに、マイルストーン（◆＋縦線）と親プロジェクトの期間バーをレーン別に描く。
- * バーの色は滞留アラートと同期（🟡鈍化・🔴頓挫リスク）。バーを押すと右から詳細ドロワー。
+ * バーの色は滞留アラートと同期（🟡鈍化・🔴頓挫リスク）。バーを押すと右から詳細ドロワー、つかんで動かすと期間を変える（端は開始日・終了日だけ）。
  */
 import { ChevronLeft, ChevronRight, Diamond, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
 import { Button, STALL_STYLE, cx } from "@/components/ui";
 import { textColor } from "@/lib/color";
-import { addMonths, diffDays, fmtShort, monthEnd, monthStart } from "@/lib/dates";
+import { addMonths, diffDays, dragDates, fmtShort, monthEnd, monthStart, type DragMode } from "@/lib/dates";
+import { updateInitiative } from "@/lib/ops";
 import { STALL_LABEL, type InitiativeStall } from "@/lib/stagnation";
 import type { Initiative, Milestone, PgeData } from "@/lib/types";
 import { ALL_TAB_LABEL, buildRoadmap, categoryOf, countAlerts, memberName, placeBars, stallMap, textWidth } from "@/lib/view";
@@ -26,7 +27,7 @@ const DEFAULT_START = "2027-01";
 const DEFAULT_MONTHS = 6;
 
 export function RoadmapView() {
-  const { data, today } = useStore();
+  const { data, today, update, notify } = useStore();
   const { tab, openDrawer } = useNav();
   const [startYm, setStartYm] = useState(DEFAULT_START);
   const [months, setMonths] = useState(DEFAULT_MONTHS);
@@ -63,6 +64,22 @@ export function RoadmapView() {
     const left = pos(i.start_date) * timelineW;
     const right = Math.min((diffDays(rangeStart, i.end_date) + 1) / total, 1) * timelineW;
     return { left, right: Math.max(right, left + MIN_BAR_W) };
+  };
+
+  const changeDates = (ini: Initiative, next: { start_date: string; end_date: string }) => {
+    const { initiative_id: id, start_date, end_date, updated_at } = ini;
+    let stamp = "";
+    update((d, now) => {
+      stamp = now;
+      return updateInitiative(d, id, next, now);
+    });
+    notify(`「${ini.title}」を ${fmtShort(next.start_date)}〜${fmtShort(next.end_date)} に変えました`, () =>
+      update((d, now) => {
+        // ほかに変えていなければ、最終更新日も元に戻す（滞留の数え方を変えないため）
+        const untouched = d.initiatives.some((i) => i.initiative_id === id && i.updated_at === stamp);
+        return updateInitiative(d, id, { start_date, end_date }, untouched ? updated_at : now);
+      }),
+    );
   };
 
   const groups = buildRoadmap(data, tab);
@@ -207,6 +224,8 @@ export function RoadmapView() {
                             rangeEnd={rangeEnd}
                             pos={pos}
                             borrowed={row.borrowed}
+                            dayPx={timelineW / total}
+                            onDates={(next) => changeDates(ini, next)}
                             onOpen={() => openDrawer({ kind: "initiative", id: ini.initiative_id })}
                           />
                         ))}
@@ -323,7 +342,7 @@ function barLabelWidth(ini: Initiative, data: PgeData, stall: InitiativeStall, b
 }
 
 function Bar({
-  ini,
+  ini: saved,
   data,
   stall,
   top,
@@ -332,6 +351,8 @@ function Bar({
   rangeEnd,
   pos,
   borrowed,
+  dayPx,
+  onDates,
   onOpen,
 }: {
   ini: Initiative;
@@ -343,8 +364,47 @@ function Bar({
   rangeEnd: string;
   pos: (d: string) => number;
   borrowed: boolean;
+  /** 1日の幅（px） */
+  dayPx: number;
+  onDates: (next: { start_date: string; end_date: string }) => void;
   onOpen: () => void;
 }) {
+  const [drag, setDrag] = useState<{ x: number; mode: DragMode; days: number; moved: boolean } | null>(null);
+  /** 動かした直後のクリックでドロワーを開かないための印 */
+  const skipClick = useRef(false);
+  const dragging = drag?.moved ?? false;
+
+  // Esc で取りやめる
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrag(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dragging]);
+
+  const daysAt = (e: PointerEvent) => (drag ? Math.round((e.clientX - drag.x) / dayPx) : 0);
+  const onPointerDown = (e: PointerEvent<HTMLButtonElement>) => {
+    skipClick.current = false;
+    // 指での操作は、画面の横スクロールを優先する
+    if (e.button !== 0 || e.pointerType === "touch") return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const mode = ((e.target as HTMLElement).dataset.edge as DragMode | undefined) ?? "move";
+    setDrag({ x: e.clientX, mode, days: 0, moved: false });
+  };
+  const onPointerMove = (e: PointerEvent<HTMLButtonElement>) => {
+    if (!drag || (!drag.moved && Math.abs(e.clientX - drag.x) < 4)) return;
+    skipClick.current = true;
+    setDrag({ ...drag, days: daysAt(e), moved: true });
+  };
+  const onPointerUp = (e: PointerEvent<HTMLButtonElement>) => {
+    if (drag?.moved) {
+      const next = dragDates(saved.start_date, saved.end_date, drag.mode, daysAt(e));
+      if (next.start_date !== saved.start_date || next.end_date !== saved.end_date) onDates(next);
+    }
+    setDrag(null);
+  };
+
+  const ini = drag?.moved ? { ...saved, ...dragDates(saved.start_date, saved.end_date, drag.mode, drag.days) } : saved;
   const cat = categoryOf(data, ini.lead_category_id);
   const color = cat?.color ?? "#888";
   const left = pos(ini.start_date < rangeStart ? rangeStart : ini.start_date);
@@ -367,10 +427,18 @@ function Bar({
   return (
     <button
       type="button"
-      onClick={onOpen}
-      title={label}
+      onClick={() => {
+        if (skipClick.current) skipClick.current = false;
+        else onOpen();
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => setDrag(null)}
+      title={dragging ? undefined : label}
       className={cx(
-        "absolute z-[2] flex h-[28px] items-center gap-1 whitespace-nowrap rounded-md border px-2 text-left text-[12px] shadow-sm transition hover:z-[7] hover:shadow-md",
+        "absolute flex h-[28px] select-none items-center gap-1 whitespace-nowrap rounded-md border px-2 text-left text-[12px] hover:z-[7]",
+        dragging ? "z-[8] cursor-grabbing shadow-lg" : "z-[2] cursor-pointer shadow-sm hover:shadow-md",
         stall.level !== "ok" && cx("border-2", s.bar),
         borrowed && "border-dashed",
         done && "opacity-55",
@@ -384,6 +452,14 @@ function Bar({
         borderLeft: `4px solid ${color}`,
       }}
     >
+      {dragging && (
+        <span role="status" className="absolute -top-6 left-0 rounded bg-ink px-1.5 py-0.5 text-[11px] font-bold text-white">
+          {fmtShort(ini.start_date)}〜{fmtShort(ini.end_date)}（{diffDays(ini.start_date, ini.end_date) + 1}日間）
+        </span>
+      )}
+      {/* つかめる端。表示範囲の外に続いている側は出さない */}
+      {saved.start_date >= rangeStart && <span data-edge="start" aria-hidden className="absolute -left-1 top-0 h-full w-2.5 cursor-ew-resize rounded-l-md hover:bg-ink/15" />}
+      {saved.end_date <= rangeEnd && <span data-edge="end" aria-hidden className="absolute -right-0.5 top-0 z-[1] h-full w-2 cursor-ew-resize rounded-r-md hover:bg-ink/15" />}
       {ini.start_date < rangeStart && <span aria-hidden>‹</span>}
       {stall.level !== "ok" && <span aria-hidden>{s.icon}</span>}
       {done && <span aria-hidden>✓</span>}
@@ -411,6 +487,7 @@ function Legend() {
       <span>🔴 頓挫リスク：期限超過か7営業日以上（配下のタスクも含む）</span>
       <span>点線の枠：他カテゴリーが主幹で、連携として出ている案件</span>
       <span>‹ › 表示範囲の外に続く</span>
+      <span>バーをつかむと期間を動かせます（端は開始日・終了日だけ）</span>
     </div>
   );
 }

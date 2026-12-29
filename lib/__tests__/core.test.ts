@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan } from "@/lib/memo";
 import { contrast, textColor } from "@/lib/color";
+import { dragDates } from "@/lib/dates";
 import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative } from "@/lib/ops";
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { initiativeStall, stallOf } from "@/lib/stagnation";
@@ -215,5 +216,14 @@ describe("カテゴリーの色とロードマップのバー", () => {
     const r = placeBars([a, b, c], (i) => at.get(i) ?? null, () => 150, 1000);
     expect(r.map((x) => [x.track, x.spill])).toEqual([[0, "right"], [1, "right"], [0, "left"]]);
     expect(placeBars([a], () => null, () => 10, 1000)).toEqual([]);
+  });
+});
+
+describe("バーのドラッグ", () => {
+  it("全体は長さを変えずに動き、端は反対の端を越えない", () => {
+    expect(dragDates("2027-01-05", "2027-03-10", "move", 30)).toEqual({ start_date: "2027-02-04", end_date: "2027-04-09" });
+    expect(dragDates("2027-01-05", "2027-01-10", "start", 99)).toEqual({ start_date: "2027-01-10", end_date: "2027-01-10" });
+    expect(dragDates("2027-01-05", "2027-01-10", "end", -99)).toEqual({ start_date: "2027-01-05", end_date: "2027-01-05" });
+    expect(dragDates("2027-01-05", "2027-01-10", "end", 3)).toEqual({ start_date: "2027-01-05", end_date: "2027-01-13" });
   });
 });

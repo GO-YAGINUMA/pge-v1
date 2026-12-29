@@ -51,6 +51,20 @@ export function diffDays(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 }
 
+/** バーをつかむ場所。move は全体、start・end は端 */
+export type DragMode = "move" | "start" | "end";
+
+/** バーを days 日ぶん動かした後の期間。端を動かすときは、反対の端を越えない（最短1日） */
+export function dragDates(start: string, end: string, mode: DragMode, days: number): { start_date: string; end_date: string } {
+  if (mode === "move") return { start_date: addDays(start, days), end_date: addDays(end, days) };
+  if (mode === "start") {
+    const next = addDays(start, days);
+    return { start_date: next > end ? end : next, end_date: end };
+  }
+  const next = addDays(end, days);
+  return { start_date: start, end_date: next < start ? start : next };
+}
+
 /** 画面の表記：2027/03/15 */
 export function fmtDate(date: string | null | undefined): string {
   if (!date) return "―";
