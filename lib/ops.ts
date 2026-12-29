@@ -300,7 +300,8 @@ export function memberInUse(data: PgeData, id: string): string | null {
 
 export function deleteMember(data: PgeData, id: string): PgeData {
   if (memberInUse(data, id)) return data;
-  return { ...data, members: data.members.filter((m) => m.member_id !== id) };
+  // その人の「今日」も一緒に消す（保存先でも同じ）
+  return { ...data, members: data.members.filter((m) => m.member_id !== id), todos: data.todos.filter((t) => t.member_id !== id) };
 }
 
 /** 名前でメンバーを探し、いなければ足す（ドロワーのプルダウンの「＋ 新しい人」用） */

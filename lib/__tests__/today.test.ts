@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addTask, addTodo, deleteTask, removeTodo, toggleTodo, updateTask } from "@/lib/ops";
+import { addMember, addTask, addTodo, deleteMember, deleteTask, removeTodo, toggleTodo, updateTask } from "@/lib/ops";
 import { buildSeed } from "@/lib/seed";
 import { candidates, todayItems } from "@/lib/today";
 
@@ -37,4 +37,10 @@ it("外しても子タスクは残り、子タスクを消すと今日からも�
   expect(removeTodo(d, "a").initiative_tasks).toHaveLength(3);
   expect(deleteTask(d, "t1", D13).todos).toEqual([]);
   expect(todayItems(updateTask(d, "t1", { status: "done" }, D12), "2027-01-12")[0].done).toBe(true);
+});
+
+it("メンバーを消すと、その人の「今日」だけ消える", () => {
+  const me = addTodo(base(), { title: "自分の用事" }, D12, "a");
+  const d = addTodo({ ...addMember(me, "佐藤", "", "m9"), me_member_id: "m9" }, { title: "佐藤の用事" }, D12, "b");
+  expect(deleteMember({ ...d, me_member_id: me.me_member_id }, "m9").todos.map((t) => t.todo_id)).toEqual(["a"]);
 });
