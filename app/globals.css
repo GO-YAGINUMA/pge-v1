@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap");
 @import "tailwindcss";
 
 /*
@@ -40,7 +40,7 @@
   --color-health-green-bg: var(--health-green-bg);
   --color-health-none: var(--health-none);
   --color-health-none-bg: var(--health-none-bg);
-  --font-sans: "Zen Kaku Gothic New", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  --font-sans: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
 }
 
 body {
