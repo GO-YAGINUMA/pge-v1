@@ -157,7 +157,20 @@ export function splitMemoLines(memo: string): MemoLine[] {
       if (text) out.push({ text: text.replace(/^[◆◇]\s*/, ""), milestone: /^[◆◇]/.test(text), children: [] });
     }
   }
-  return out.filter((l) => l.text);
+  // 「型を入れる」で入れた言葉が残っていたら外す。何も書き換えていない行は読まない
+  return out.flatMap((l): MemoLine[] => {
+    const text = dropTemplate(l.text);
+    const children = l.children.map(dropTemplate).filter(Boolean);
+    if (text) return [{ ...l, text, children }];
+    return children.map((c) => ({ text: c, milestone: false, children: [] }));
+  });
+}
+
+/** 凡例の型の言葉（components/memo/MemoWindow.tsx の TEMPLATE） */
+const TEMPLATE_WORDS = /(?<=^|[\s　])(?:カテゴリー名|タスク名|子タスク名|マイルストーン名|期間|日付|担当者)(?=$|[\s　])/g;
+
+function dropTemplate(line: string): string {
+  return line.replace(TEMPLATE_WORDS, "").trim();
 }
 
 // ─── 日付の読み取り ─────────────────────────────

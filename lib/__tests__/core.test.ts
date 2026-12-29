@@ -371,6 +371,14 @@ describe("メモの凡例にそった読み取り", () => {
     expect(p.tasks[1].note).toContain("佐藤さん");
     expect(m).toMatchObject({ kind: "milestone", title: "価格の発表会", start_date: "2027-01-20" });
   });
+  it("型の言葉が残っていても、書き換えたところだけを読む", () => {
+    const template = "カテゴリー名　タスク名　期間　担当者\n└　子タスク名　期間　担当者\n◆カテゴリー名　マイルストーン名　日付";
+    expect(read(template)).toHaveLength(0);
+    const r = read("マエストロ　デモ動画の制作　1月　担当者\n└　子タスク名　期間　担当者\n└　撮影　1/20　担当者\n◆カテゴリー名　マイルストーン名　日付");
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ title: "デモ動画の制作", ball_holder_id: "member_yaginuma" });
+    expect(r[0].tasks.map((t) => t.title)).toEqual(["撮影"]);
+  });
   it("字下げも子タスク。全体が字下げされて貼られたときは、いちばん浅い行を親にする", () => {
     const [p, ...rest] = read("  経企 予算の準備 1月\n    ・資料集め 1/10");
     expect(rest).toHaveLength(0);

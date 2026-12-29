@@ -31,17 +31,13 @@ import type { PgeData } from "@/lib/types";
 import { lanesOf, sortedCategories } from "@/lib/view";
 import { BAR_H, clampRect, defaultRect, resizeRect, type ResizeEdge, type Viewport, type WinRect } from "@/lib/window-rect";
 
-/** 書き方の見本。カテゴリーと担当は、いま登録してあるものを使う */
-function memoExample(data: PgeData) {
-  const cat = sortedCategories(data)[0]?.short_name ?? "カテゴリー";
-  const who = (data.members.find((m) => m.member_id === data.me_member_id) ?? data.members[0])?.name ?? "";
-  const rows = [
-    { label: "プロジェクト", cells: [cat, "デモ動画の制作", "1月", who] },
-    { label: "子タスク", cells: ["└", "構成案の作成", "〜1/15", who] },
-    { label: "マイルストーン", cells: [`◆${cat}`, "価格の決定", "1/20", ""] },
-  ];
-  return { rows, text: rows.map((r) => r.cells.filter(Boolean).join("　")).join("\n") };
-}
+/** 書き方の型。凡例と「型を入れる」で使う（言葉を変えるときは、lib/memo.ts の TEMPLATE_WORDS もそろえる） */
+const TEMPLATE = [
+  { label: "プロジェクト", cells: ["カテゴリー名", "タスク名", "期間", "担当者"] },
+  { label: "子タスク", cells: ["└", "子タスク名", "期間", "担当者"] },
+  { label: "マイルストーン", cells: ["◆カテゴリー名", "マイルストーン名", "日付", ""] },
+];
+const TEMPLATE_TEXT = TEMPLATE.map((r) => r.cells.filter(Boolean).join("　")).join("\n");
 
 const ENGINE_LABEL: Record<MemoEngine, string> = {
   anthropic: "AI（Claude）で整理しました",
@@ -72,51 +68,40 @@ function Field({ label, className, children }: { label: string; className?: stri
   );
 }
 
-const LEGEND = [
-  { name: "カテゴリー", color: "#6d4fd8" },
-  { name: "名前", color: "#20201d" },
-  { name: "期間", color: "#2c5ea8" },
-  { name: "担当（任意）", color: "#2f7d4f" },
-];
+const CELL_COLOR = ["#6d4fd8", "#20201d", "#2c5ea8", "#2f7d4f"];
 
 /** 書き方の凡例。見ながら書けるように、いつも出しておく（押すとたためる） */
-function MemoLegend({ data, rows }: { data: PgeData; rows: { label: string; cells: string[] }[] }) {
+function MemoLegend({ data }: { data: PgeData }) {
   return (
     <details open className="mb-2 shrink-0 rounded-md border border-line bg-surface-sub px-2.5 py-1.5 text-[11px]">
       <summary className="cursor-pointer font-bold">書き方の凡例（1行に1件・間は空白で区切る）</summary>
-      <table className="mt-1.5 w-full">
-        <thead>
-          <tr className="text-left">
-            <th aria-label="種類" />
-            {LEGEND.map((l) => (
-              <th key={l.name} className="pb-1 pr-2">
-                <span className="whitespace-nowrap rounded px-1.5 py-0.5" style={{ color: l.color, background: `${l.color}14` }}>
-                  {l.name}
-                </span>
-              </th>
-            ))}
-          </tr>
-        </thead>
+      <table className="mt-1.5">
         <tbody>
-          {rows.map((r) => (
+          {TEMPLATE.map((r) => (
             <tr key={r.label}>
-              <th scope="row" className="whitespace-nowrap pr-2 text-left font-normal text-ink-muted">{r.label}</th>
+              <th scope="row" className="whitespace-nowrap pr-3 text-left font-normal text-ink-muted">{r.label}</th>
               {r.cells.map((c, i) => (
-                <td key={i} className="whitespace-nowrap py-0.5 pl-1.5 pr-2 font-bold" style={{ color: LEGEND[i].color }}>
-                  {c}
+                <td key={i} className="whitespace-nowrap py-0.5 pr-2">
+                  {c && (
+                    <span className="rounded px-1.5 py-0.5 font-bold" style={{ color: CELL_COLOR[i], background: `${CELL_COLOR[i]}14` }}>
+                      {c}
+                    </span>
+                  )}
                 </td>
               ))}
             </tr>
           ))}
         </tbody>
       </table>
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 border-t border-line pt-1 text-ink-muted">
-        <dt className="font-bold">カテゴリー</dt>
+      <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 border-t border-line pt-1 text-ink-muted">
+        <dt className="font-bold">カテゴリー名</dt>
         <dd>{sortedCategories(data).map((c) => c.short_name).join("・")}</dd>
-        <dt className="font-bold">子タスク</dt>
-        <dd>行の頭に「└」か空白を入れる（すぐ上の行の子になる）</dd>
         <dt className="font-bold">期間</dt>
         <dd>5/20・1/10〜1/31・5月中旬・来月・来週・〜1/15（期限だけ）</dd>
+        <dt className="font-bold">担当者</dt>
+        <dd>書かなければ自分（子タスクは親と同じ人）</dd>
+        <dt className="font-bold">子タスク</dt>
+        <dd>行の頭に「└」か空白を入れる（すぐ上の行の子になる）</dd>
       </dl>
     </details>
   );
@@ -169,7 +154,6 @@ export function MemoWindow({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const example = memoExample(data);
   const visible = win.open || !!pip.pip;
   useEffect(() => {
     if (!visible) return;
@@ -186,6 +170,7 @@ export function MemoWindow({
   const setMemo = (text: string) => {
     setMemoState(text);
     setResult(null);
+    setWarning(null);
     saveMemo({ text });
   };
 
@@ -250,6 +235,10 @@ export function MemoWindow({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { engine: MemoEngine; items: MemoPlanItem[]; skipped?: MemoSkipped[]; warning?: string };
+      if (json.items.length === 0 && !json.skipped?.length) {
+        setWarning("読み取れる行がありません。型の言葉を、実際の内容に書き換えてください");
+        return;
+      }
       setItems(json.items);
       setSkipped(json.skipped ?? []);
       setEngine(json.engine);
@@ -317,12 +306,12 @@ export function MemoWindow({
     <>
       {!items && (
         <div className="flex min-h-0 flex-1 flex-col p-3">
-          {!aiReady && <MemoLegend data={data} rows={example.rows} />}
+          {!aiReady && <MemoLegend data={data} />}
           <textarea
             autoFocus={focusOnOpen}
             aria-label="メモ"
             className="input min-h-0 flex-1 resize-none font-mono text-[13px]"
-            placeholder={aiReady ? "話し言葉の文章でも、箇条書きでも大丈夫です" : `1行に1件。上の凡例の順に、空白で区切って書きます\n\n${example.text}`}
+            placeholder={aiReady ? "話し言葉の文章でも、箇条書きでも大丈夫です" : `1行に1件。凡例の順に、空白で区切って書きます\n\n${TEMPLATE_TEXT}`}
             value={memo}
             readOnly={busy}
             onChange={(e) => setMemo(e.target.value)}
@@ -331,13 +320,15 @@ export function MemoWindow({
             }}
           />
           <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2">
-            {result ? (
+            {warning ? (
+              <span role="alert" className="text-[11px] font-bold text-health-red">{warning}</span>
+            ) : result ? (
               <span role="status" className="text-[11px] font-bold text-health-green">{result}</span>
             ) : memo ? (
               <span className="text-[11px] text-ink-muted">自動で保存しています</span>
             ) : (
-              <Button size="sm" variant="plain" onClick={() => setMemo(example.text)}>
-                例を入れる
+              <Button size="sm" variant="plain" onClick={() => setMemo(TEMPLATE_TEXT)}>
+                型を入れる
               </Button>
             )}
             <Button variant="primary" className="ml-auto" onClick={organize} disabled={!memo.trim() || busy} title="⌘/Ctrl + Enter でも整理できます">
