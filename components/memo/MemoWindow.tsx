@@ -192,7 +192,8 @@ export function MemoWindow({
     <section
       role="dialog"
       aria-label="メモから一括更新"
-      className="fixed z-50 flex flex-col rounded-xl border border-line bg-surface shadow-2xl"
+      // たたんだときは、どこにあるか見失わないように黒い帯にする
+      className={cx("fixed z-50 flex flex-col rounded-xl border shadow-2xl", win.minimized ? "border-ink bg-ink" : "border-line bg-surface")}
       style={{ left: rect.x, top: rect.y, width: rect.w, height: win.minimized ? BAR_H : rect.h }}
       // メモの中で Esc（変換の取り消しなど）を押しても、後ろのドロワーが閉じないようにする
       onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()}
@@ -202,7 +203,7 @@ export function MemoWindow({
         tabIndex={0}
         aria-label="メモの窓を動かす（矢印で移動、Shift＋矢印で大きさ）"
         title="つかんで動かせます。ダブルクリックでたたみます"
-        className={cx("flex shrink-0 cursor-move touch-none select-none items-center gap-2 rounded-t-xl bg-surface-sub pl-3 pr-1.5", win.minimized ? "rounded-b-xl" : "border-b border-line")}
+        className={cx("flex shrink-0 cursor-move touch-none select-none items-center gap-2 rounded-t-xl pl-3 pr-1.5", win.minimized ? "rounded-b-xl bg-ink text-white" : "border-b border-line bg-surface-sub")}
         style={{ height: BAR_H - 2 }}
         onKeyDown={onBarKey}
         onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && onChange({ minimized: !win.minimized })}
@@ -210,11 +211,11 @@ export function MemoWindow({
       >
         <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
         <h2 className="truncate text-[13px] font-bold">メモから一括更新</h2>
-        <span className="flex-1 truncate text-[11px] text-ink-muted">{items ? "② 反映前の確認" : "① メモを書く"}</span>
-        <button type="button" onClick={() => onChange({ minimized: !win.minimized })} className="rounded p-1.5 text-ink-muted hover:bg-line" aria-label={win.minimized ? "元の大きさに戻す" : "たたむ"} title={win.minimized ? "元の大きさに戻す" : "たたむ"}>
+        <span className={cx("flex-1 truncate text-[11px]", win.minimized ? "text-white/75" : "text-ink-muted")}>{items ? "② 反映前の確認" : "① メモを書く"}</span>
+        <button type="button" onClick={() => onChange({ minimized: !win.minimized })} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label={win.minimized ? "元の大きさに戻す" : "たたむ"} title={win.minimized ? "元の大きさに戻す" : "たたむ"}>
           {win.minimized ? <Maximize2 size={14} /> : <Minus size={14} />}
         </button>
-        <button type="button" onClick={() => onChange({ open: false })} className="rounded p-1.5 text-ink-muted hover:bg-line" aria-label="閉じる" title="閉じる（書きかけのメモは残ります）">
+        <button type="button" onClick={() => onChange({ open: false })} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label="閉じる" title="閉じる（書きかけのメモは残ります）">
           <X size={14} />
         </button>
       </div>
