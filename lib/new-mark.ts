@@ -8,7 +8,7 @@ import type { WorkStatus } from "@/lib/types";
 export const NEW_DAYS = 3;
 
 /** この日時より前に追加したものには付けない（この機能を本番に入れた日時） */
-export const NEW_SINCE = "2026-12-29T15:45:00+09:00";
+export const NEW_SINCE = "2026-12-29T15:49:00+09:00";
 
 export function isNew(item: { created_at: string; status?: WorkStatus }, today: string): boolean {
   if (item.status === "done") return false;
