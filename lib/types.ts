@@ -16,6 +16,7 @@ export type MemberId = string;
 export type InitiativeId = string;
 export type TaskId = string;
 export type MilestoneId = string;
+export type TodoId = string;
 
 /** 業務カテゴリー（画面上部のタブ）。「全体」はカテゴリーではなく、全部を見るビュー */
 export interface Category {
@@ -119,6 +120,26 @@ export interface Milestone {
   updated_at: string;
 }
 
+/**
+ * 「今日」に入れたもの（`todos`）。子タスクを選んだもの（task_id あり）と、その場で書き足した用事（task_id なし）。
+ * 終わるまで翌日に持ち越す。子タスクのほうは、完了かどうかを子タスクの状態で見る（ここには持たない）。
+ */
+export interface Todo {
+  todo_id: TodoId;
+  /** 誰の「今日」か */
+  member_id: MemberId | null;
+  task_id: TaskId | null;
+  /** 用事の名前。子タスクのときは空 */
+  title: string;
+  /** 「今日」に入れた日 */
+  added_on: string;
+  /** 用事を終えた日。子タスクのときは使わない */
+  done_on: string | null;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 /** 期限を過ぎたときの扱い。none は滞留の判定に使わない */
 export type OverdueLevel = "stalled" | "slowing" | "none";
 
@@ -140,6 +161,7 @@ export interface PgeData {
   initiatives: Initiative[];
   initiative_tasks: InitiativeTask[];
   milestones: Milestone[];
+  todos: Todo[];
   /** 自分（見ている人）。メモからの一括更新で作るもののボール保持者の既定 */
   me_member_id: MemberId | null;
   stall_rule: StallRule;

@@ -97,6 +97,7 @@ export function buildSeed(now: string): PgeData {
       ms("ms_maestro_expo", "ベータ版で展示会出展", "2027-03-25", CATEGORY.maestro),
       ms("ms_maestro_release", "本リリース", "2027-05-15", CATEGORY.maestro),
     ],
+    todos: [],
     me_member_id: ME,
     stall_rule: DEFAULT_STALL_RULE,
     saved_at: now,

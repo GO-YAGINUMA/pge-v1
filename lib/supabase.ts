@@ -76,6 +76,7 @@ export async function loadFromDb(): Promise<PgeData> {
     initiatives: d.initiatives.map((i) => ({ ...stamp(i), collaborator_category_ids: i.collaborator_category_ids.filter((c) => cats.has(c)) })),
     initiative_tasks: d.initiative_tasks.map(stamp),
     milestones: d.milestones.map(stamp),
+    todos: (d.todos ?? []).map(stamp),
     me_member_id: d.me_member_id,
     stall_rule: toStallRule(d.stall_rule),
     saved_at: toJst(d.saved_at),
