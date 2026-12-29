@@ -1,33 +1,44 @@
 /**
- * 保存先（Phase 0 は localStorage）。読み書きはこのファイルだけで行う。
- * Supabase に移すときは load / save をこのファイルの中で差し替える（画面は触らない）。
+ * 保存先とのやりとり（画面側）。読み書きはこのファイルだけで行う。
+ * データは Supabase にあり、サーバーの /api/data を通して読み書きする（鍵はサーバーだけが持つ）。
+ * メモの窓の状態だけは、PC ごとにブラウザ（localStorage）へ残す。
  */
+import { wholeData, type ChangeSet } from "@/lib/changes";
 import { isValidDate, nowJst } from "@/lib/dates";
-import { buildSeed } from "@/lib/seed";
+import { SyncError, type Transport } from "@/lib/sync";
 import { SCHEMA_VERSION, WORK_STATUSES, type PgeData } from "@/lib/types";
 import type { WinRect } from "@/lib/window-rect";
 
-export const STORAGE_KEY = "pge-app:data:v1";
-
-export function loadData(): PgeData {
+async function request<T>(init?: RequestInit): Promise<T> {
+  let res: Response;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = parseImport(raw);
-      if (parsed.ok) return parsed.data;
-    }
+    res = await fetch("/api/data", { cache: "no-store", signal: AbortSignal.timeout(15_000), ...init });
   } catch {
-    // 読めないときは初期データで始める
+    throw new SyncError("インターネットにつながっていないか、サーバーから返事がありません", "network");
   }
-  return buildSeed(nowJst());
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!res.ok || !body) {
+    throw new SyncError(body?.error ?? `サーバーでエラーが起きました（${res.status}）`, res.status === 400 || res.status === 409 ? "refused" : "server");
+  }
+  return body;
 }
 
-export function saveData(data: PgeData): boolean {
+const post = async (changes: ChangeSet & { replace?: boolean; expect_empty?: boolean }) =>
+  (await request<{ saved_at: string }>({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) })).saved_at;
+
+export const remote: Transport = {
+  load: async () => (await request<{ data: PgeData }>()).data,
+  save: post,
+  replace: (data, expectEmpty) => post({ ...wholeData(data), replace: true, expect_empty: expectEmpty }),
+};
+
+/** Supabase へ移す前に、このブラウザへ保存していたデータ。予備として残してあり、読むだけで書き換えない */
+export function loadBrowserData(): PgeData | null {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    return true;
+    const parsed = parseImport(window.localStorage.getItem("pge-app:data:v1") ?? "");
+    return parsed.ok ? parsed.data : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

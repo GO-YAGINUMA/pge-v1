@@ -2,7 +2,7 @@
  * PGE Phase 0（ロードマップ＆タスク進捗・滞留管理）のデータの形。
  *
  * テーブル名（initiatives / initiative_tasks / milestones ほか）と列名は、
- * 将来 Supabase に移すときにそのまま使える形にしてある。日付は "YYYY-MM-DD"、
+ * Supabase の表（supabase/schema.sql）と同じ。日付は "YYYY-MM-DD"、
  * 日時は日本時間の ISO 文字列（"2026-12-29T11:40:00+09:00"）。
  *
  * 顧客の個人情報（氏名・メール・電話番号など）は持たない。メンバーは社内の担当者だけ。
@@ -116,7 +116,7 @@ export interface Milestone {
   updated_at: string;
 }
 
-/** localStorage に保存し、JSON で書き出す・取り込む単位 */
+/** 画面が持ち、JSON で書き出す・取り込む単位 */
 export interface PgeData {
   schema_version: typeof SCHEMA_VERSION;
   categories: Category[];

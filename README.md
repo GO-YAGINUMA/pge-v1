@@ -11,7 +11,7 @@
 
 ```bash
 npm install
-cp .env.example .env.local   # 必要なら API キーを入れる（無くても簡易パースで動く）
+cp .env.example .env.local   # Supabase の URL と秘密の鍵を入れる（AI の API キーは無くても動く）
 npm run dev                  # http://localhost:3000
 ```
 
@@ -23,4 +23,4 @@ npm run dev                  # http://localhost:3000
 2. Environment Variables に `BASIC_AUTH_USER`・`BASIC_AUTH_PASSWORD`（必須）と `ANTHROPIC_API_KEY` か `GEMINI_API_KEY` を入れる
 3. Deploy。開くとユーザー名とパスワードを聞かれる
 
-データはブラウザ（localStorage）に保存する。別の PC・ブラウザへは設定画面の JSON 書き出し・取り込みで移す。
+データは Supabase に保存する。初めに `supabase/schema.sql` を Supabase の SQL Editor で1回実行し、Vercel の Environment Variables（**Production だけ**。プレビューに入れると本番のデータを書き換える）に `SUPABASE_URL`・`SUPABASE_SECRET_KEY`（`sb_secret_` で始まる鍵）を入れる。

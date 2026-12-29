@@ -62,7 +62,7 @@ export function MemoWindow({
   pip: ReturnType<typeof usePipWindow>;
   onChange: (patch: Partial<MemoWindowState>) => void;
 }) {
-  const { data, today, update, notify } = useStore();
+  const { data, today, update, notify, refresh } = useStore();
   const [memo, setMemoState] = useState(() => loadMemo().text);
   const [rawItems, setItems] = useState<MemoPlanItem[] | null>(null);
   const [engine, setEngine] = useState<MemoEngine | null>(null);
@@ -138,7 +138,8 @@ export function MemoWindow({
     if (!memo.trim()) return;
     setBusy(true);
     setWarning(null);
-    const context = buildMemoContext(data, today);
+    // 別窓だけで使っていると画面が古いままのことがあるので、照合の前に読み直す
+    const context = buildMemoContext((await refresh()) ?? data, today);
     try {
       const res = await fetch("/api/memo-parse", {
         method: "POST",
@@ -183,7 +184,10 @@ export function MemoWindow({
     if (!items) return;
     // 件数はいまのデータで数えておく（反映そのものは update の中で行う）
     const preview = applyMemoPlan(data, items, today);
-    update((d, now) => applyMemoPlan(d, reconcilePlan(items, d), now).data);
+    if (!update((d, now) => applyMemoPlan(d, reconcilePlan(items, d), now).data)) {
+      setWarning("つながっていないため、反映できませんでした。つながってから、もう一度押してください");
+      return;
+    }
     // 反映しなかった行はメモに残す。窓は開いたままにして、続けて書けるようにする
     const rest = items.filter((i) => !i.include).map((i) => i.source_line);
     setMemo(rest.join("\n"));

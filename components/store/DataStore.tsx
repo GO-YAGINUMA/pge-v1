@@ -1,52 +1,27 @@
 "use client";
 
 /**
- * データの持ち回り。localStorage から読み、変えるたびに保存する（lib/storage.ts）。
- * 画面からの変更は update(ops の関数) で行う。別のタブで変えた分も取り込む。
- * サーバーではデータを持たない（null）ので、読み込むまでは「読み込んでいます」を出す。
+ * データの持ち回り。開いたときに読み、変えるたびに保存する（通信は lib/storage.ts、そろえ方は lib/sync.ts）。
+ * 画面からの変更は update(ops の関数) で行う。画面に戻ったときは読み直す。
+ * つながらないとき・保存に失敗したときは見るだけにし、画面の下に知らせを出す。
  */
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { nowJst, todayJst } from "@/lib/dates";
-import { STORAGE_KEY, loadData, parseImport, saveData } from "@/lib/storage";
+import { CloudOff, RefreshCw } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { FirstRun } from "@/components/store/FirstRun";
+import { Button, EditableContext, cx } from "@/components/ui";
+import { todayJst } from "@/lib/dates";
+import { remote } from "@/lib/storage";
+import { SyncStore, type SyncState } from "@/lib/sync";
 import type { PgeData } from "@/lib/types";
 
-// ─── ブラウザの中の入れ物（1つだけ） ─────────────────────────────
+/** ブラウザの中の入れ物（1つだけ） */
+const store = new SyncStore(remote);
+const SERVER_STATE: SyncState = { phase: "loading", data: null, offline: null, saving: false, saveError: null };
 
-let current: PgeData | null = null;
-let saveFailed = false;
-const listeners = new Set<() => void>();
-const emit = () => listeners.forEach((l) => l());
-
-function ensureLoaded(): PgeData {
-  if (!current) {
-    current = loadData();
-    saveFailed = !saveData(current);
-  }
-  return current;
-}
-
-function setCurrent(next: PgeData) {
-  current = { ...next, saved_at: nowJst() };
-  saveFailed = !saveData(current);
-  emit();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== STORAGE_KEY || !e.newValue) return;
-    const parsed = parseImport(e.newValue);
-    if (parsed.ok) {
-      current = parsed.data;
-      emit();
-    }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
-  };
-}
+/** つながらない間、つながったかを確かめる間隔 */
+const RETRY_MS = 10_000;
+/** 画面に戻ったときの読み直しを、続けて行わない間隔 */
+const REFRESH_GAP_MS = 3_000;
 
 // 今日（1分ごとに見直す）
 function subscribeClock(listener: () => void) {
@@ -61,12 +36,15 @@ interface StoreValue {
   /** 今日（日本時間） */
   today: string;
   /** 変更を入れる。fn には今の日時（最終更新日に入れる）を渡す */
-  update: (fn: (data: PgeData, now: string) => PgeData) => void;
-  /** データを丸ごと入れ替える（取り込み・初期化） */
-  replace: (data: PgeData) => void;
+  /** 見るだけのときは受け付けず、知らせを出して false を返す */
+  update: (fn: (data: PgeData, now: string) => PgeData) => boolean;
+  /** データを丸ごと入れ替える（取り込み・初期化）。失敗したら理由を返す */
+  replace: (data: PgeData) => Promise<string | null>;
+  /** 読み直して、最新のデータを返す */
+  refresh: () => Promise<PgeData | null>;
   /** 画面の下のお知らせ。undo を渡すと「元に戻す」を付ける */
   notify: (text: string, undo?: () => void) => void;
-  saveError: boolean;
+  status: "saved" | "saving" | "offline" | "unsaved";
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -85,32 +63,118 @@ interface Toast {
 let toastSeq = 0;
 
 export function DataStoreProvider({ children }: { children: ReactNode }) {
-  const data = useSyncExternalStore(subscribe, ensureLoaded, () => null);
+  const { data, phase, offline, saving, saveError } = useSyncExternalStore(store.subscribe, store.getState, () => SERVER_STATE);
   const today = useSyncExternalStore(subscribeClock, () => todayJst(), () => "");
-  const saveError = useSyncExternalStore(subscribe, () => saveFailed, () => false);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const update = useCallback((fn: (d: PgeData, now: string) => PgeData) => setCurrent(fn(ensureLoaded(), nowJst())), []);
-  const replace = useCallback((next: PgeData) => setCurrent(next), []);
   const notify = useCallback((text: string, undo?: () => void) => {
     const id = ++toastSeq;
     setToasts((t) => [...t, { id, text, undo }]);
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), undo ? 8000 : 3500);
   }, []);
 
-  const value = useMemo(
-    () => (data && today ? { data, today, update, replace, notify, saveError } : null),
-    [data, today, update, replace, notify, saveError],
+  const update = useCallback(
+    (fn: (d: PgeData, now: string) => PgeData) => {
+      const ok = store.update(fn);
+      if (!ok) notify(store.getState().saveError ? "先に、保存できていない変更をどうするか選んでください" : "つながっていないため、変更できません");
+      return ok;
+    },
+    [notify],
   );
 
+  // 開いたとき・画面に戻ったとき・つながったときに読み直す
+  useEffect(() => {
+    let last = 0;
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < REFRESH_GAP_MS) return;
+      last = Date.now();
+      void store.refresh();
+    };
+    const onOnline = () => void store.refresh();
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (store.dirty) e.preventDefault();
+    };
+    void store.refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", store.markOffline);
+    window.addEventListener("beforeunload", onLeave);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", store.markOffline);
+      window.removeEventListener("beforeunload", onLeave);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (offline === null) return;
+    const t = window.setInterval(() => void store.refresh(), RETRY_MS);
+    return () => window.clearInterval(t);
+  }, [offline]);
+
+  const status = saveError ? "unsaved" : offline ? "offline" : saving ? "saving" : "saved";
+  const value = useMemo(
+    () => (data && today ? { data, today, update, replace: store.replace, refresh: store.refresh, notify, status } as const : null),
+    [data, today, update, notify, status],
+  );
+
+  if (phase === "load_failed") {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
+        <CloudOff size={32} className="text-ink-muted" aria-hidden />
+        <h1 className="text-lg font-bold">データを読み込めませんでした</h1>
+        <p role="alert" className="text-[13px] text-ink-muted">{offline}</p>
+        <Button variant="primary" onClick={() => void store.refresh()}>
+          <RefreshCw size={14} aria-hidden /> もう一度読み込む
+        </Button>
+      </main>
+    );
+  }
+  if (phase === "empty") return <FirstRun onStart={store.replace} onReload={() => void store.refresh()} />;
   if (!value) {
     return <div className="flex min-h-screen items-center justify-center text-sm text-ink-muted">読み込んでいます…</div>;
   }
 
+  const blocked = !!saveError || !!offline;
   return (
     <StoreContext.Provider value={value}>
-      {children}
-      <div className="pointer-events-none fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2">
+      <EditableContext.Provider value={!blocked}>{children}</EditableContext.Provider>
+      {blocked && (
+        <div
+          role="alert"
+          className={cx(
+            "fixed bottom-5 left-4 z-[55] w-[34rem] max-w-[calc(100vw-2rem)] rounded-lg border-2 bg-surface p-3 shadow-2xl md:left-[17rem]",
+            saveError ? "border-health-red" : "border-health-yellow",
+          )}
+        >
+          <p className={cx("flex items-center gap-1.5 text-[13px] font-bold", saveError ? "text-health-red" : "text-health-yellow")}>
+            <CloudOff size={15} aria-hidden />
+            {saveError ? "直前の変更を保存できていません" : "つながっていないため、変更できません（見るだけ）"}
+          </p>
+          <p className="mt-1 text-[12px]">
+            {saveError ?? offline}
+            {!saveError && "。つながったら、自動で元に戻ります。"}
+          </p>
+          {saveError && (
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" variant="primary" disabled={saving} onClick={() => void store.retrySave()}>
+                {saving ? "保存しています…" : "もう一度保存する"}
+              </Button>
+              <Button
+                size="sm"
+                disabled={saving}
+                onClick={() => window.confirm("保存できていない変更をやめて、保存済みのデータに戻します。よろしいですか？") && void store.discard()}
+              >
+                この変更をやめる
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className={cx("pointer-events-none fixed left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2", blocked ? "bottom-40" : "bottom-5")}>
         {toasts.map((t) => (
           <div key={t.id} role="status" className="rounded-full bg-ink px-4 py-2 text-sm text-white shadow-lg">
             {t.text}

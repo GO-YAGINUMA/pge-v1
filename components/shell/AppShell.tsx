@@ -41,7 +41,7 @@ const COMING_SOON = [
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { data, today, saveError } = useStore();
+  const { data, today, status } = useStore();
   const { tab, setTab, hrefFor, drawer, pathname } = useNav();
   const [memoWin, setMemoWin] = useState<MemoWindowState>(() => {
     const { open, minimized, rect } = loadMemo();
@@ -116,11 +116,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </ul>
         </nav>
         <div className="border-t border-line px-5 py-3 text-[11px] text-ink-muted">
-          {saveError ? (
-            <span className="font-bold text-health-red">保存できていません（ブラウザの保存領域を確認してください）</span>
-          ) : (
-            <>このブラウザに自動保存しています</>
-          )}
+          {status === "saving" && "保存しています…"}
+          {status === "saved" && <>保存しました（{data.saved_at.slice(11, 16)}）・どの PC でも同じデータです</>}
+          {status === "offline" && <span className="font-bold text-health-yellow">つながっていません（見るだけ）</span>}
+          {status === "unsaved" && <span className="font-bold text-health-red">保存できていない変更があります</span>}
         </div>
       </aside>
 

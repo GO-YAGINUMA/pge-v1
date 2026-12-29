@@ -36,7 +36,7 @@ export function MilestoneDrawer({ target }: { target: Target }) {
               disabled={!ok}
               onClick={() => {
                 const id = newId("ms");
-                update((d, now) => createMilestone(d, { ...draft, title: draft.title.trim() }, now, id));
+                if (!update((d, now) => createMilestone(d, { ...draft, title: draft.title.trim() }, now, id))) return;
                 notify(`マイルストーン「${draft.title.trim()}」を追加しました`);
                 close();
               }}

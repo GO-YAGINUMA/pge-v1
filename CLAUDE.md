@@ -7,7 +7,9 @@
 
 - **PII を持たない**：顧客の氏名・メール・電話番号などは保持・表示しない。メンバーは社内の担当者だけ。
 - **外部ツール連携（BigQuery / HubSpot / Slack 等）は Phase 0 では入れない。**
-- **データの読み書きは `lib/storage.ts` だけ**（いまは localStorage。Supabase に移すときはここだけ差し替える）。画面からの変更は `lib/ops.ts` の純粋な関数を `useStore().update` で通す。
+- **データの読み書きは、画面側は `lib/storage.ts`、サーバー側は `lib/supabase.ts` だけ**。画面からの変更は `lib/ops.ts` の純粋な関数を `useStore().update` で通す（見るだけのときは false が返るので、「追加しました」などを出す前に確かめる）。
+- **Supabase の秘密の鍵（`SUPABASE_SECRET_KEY`）はサーバーだけ**。`NEXT_PUBLIC_` を付けない、`lib/supabase.ts` を画面から読み込まない。Vercel では Production だけに入れる（プレビューから本番のデータを書き換えないため）。
+- 表や列を変えるときは、`supabase/schema.sql`・`lib/types.ts`・`lib/changes.ts` の3つをそろえて直す。
 - 滞留の判定は `lib/stagnation.ts` だけに置く。色だけでなく文字（鈍化・頓挫リスク）でも示す。
 - 公開系の Vercel では `BASIC_AUTH_USER`・`BASIC_AUTH_PASSWORD` が無いと開かない（`proxy.ts`）。
 
@@ -22,7 +24,12 @@
 | 5 | 動かす場所 | Vercel（ベーシック認証） |
 | 6 | フォント | 英数字は Noto Sans JP、日本語は BIZ UDゴシック（400・700。`@fontsource` で同梱し `app/globals.css` で読み込む）。文字を詰める設定（`palt`）は日本語が詰まって見えるので使わない（Vol.12） |
 | 7 | メモから一括更新 | 画面を止めるモーダルではなく、動かせて大きさも変えられる「浮かぶ窓」（Vol.12）。後ろの画面はそのまま使える |
-| 8 | 保存先 | localStorage から Supabase へ移す（次の Vol.13 で着手。複数の PC で同じデータを使うため） |
+| 8 | 保存先 | Supabase（組織「ユニエイム」のプロジェクト「PGE」・Free・PGE 専用。Vol.13） |
+| 9 | 使う人 | 当面は八木沼さん1人。共通パスワード（ベーシック認証）のまま（Vol.13） |
+| 10 | 2か所で変えたとき | 後から保存したほうを残す。保存は1件ごと、画面に戻ったら読み直す（Vol.13） |
+| 11 | つながらないとき | 見るだけにする。保存に失敗した変更は手元に残し「もう一度保存する」を出す（Vol.13） |
+| 12 | ブラウザの中の以前のデータ | 予備として残す（`pge-app:data:v1`。読むだけで書き換えない。Vol.13） |
+| 13 | 書きかけのメモ | PC 間で共有しない（Vol.13） |
 
 実装で決めたこと（変えるときはユーザーに確認）：
 - 完了・保留は滞留を判定しない。親プロジェクトのアラートは、自分と配下の終わっていないタスクのいちばん悪いもの。
@@ -39,9 +46,11 @@
 
 ## 構成
 
-- データの形：`lib/types.ts`（`initiatives` / `initiative_tasks` / `milestones` / `categories` / `lanes` / `members`。Supabase のテーブルにそのまま移せる名前）
+- データの形：`lib/types.ts`（`initiatives` / `initiative_tasks` / `milestones` / `categories` / `lanes` / `members`。Supabase の表と同じ名前）
 - 初期データ：`lib/seed.ts`（2027年1〜5月。マイルストーン3・親プロジェクト8）
-- 操作：`lib/ops.ts`、保存：`lib/storage.ts`、表示用の計算：`lib/view.ts`、滞留：`lib/stagnation.ts`
+- 保存の流れ：`components/store/DataStore.tsx` → `lib/sync.ts`（画面と保存先をそろえる）→ `lib/changes.ts`（変わった分だけ取り出す）→ `lib/storage.ts` → `app/api/data/route.ts` → `lib/supabase.ts` → Supabase の関数 `pge_load`・`pge_apply`（`supabase/schema.sql`）
+- 保存先が空のとき：`components/store/FirstRun.tsx`（控えの JSON・ブラウザのデータ・初期データから選ぶ）
+- 操作：`lib/ops.ts`、表示用の計算：`lib/view.ts`、滞留：`lib/stagnation.ts`
 - メモから一括更新：`lib/memo.ts`（簡易パース・LLM の答えの確かめ・反映）、`lib/llm.ts`（Claude か Gemini）、`app/api/memo-parse/route.ts`
 - 画面：`components/shell/AppShell.tsx`（サイドメニュー・カテゴリータブ・メモボタン）、`components/roadmap`・`components/pm`・`components/settings`・`components/drawer`・`components/memo`
 - URL：カテゴリーのタブは `?cat=<category_id>`、ドロワーは `?open=<id>`・`?new=project|milestone`

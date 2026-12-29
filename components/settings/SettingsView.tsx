@@ -150,9 +150,10 @@ export function SettingsView() {
 
       <DataCard
         data={data}
-        onReplace={(d, msg) => {
-          replace(d);
-          notify(msg);
+        onReplace={async (d, msg) => {
+          const error = await replace(d);
+          if (!error) notify(msg);
+          return error;
         }}
       />
 
@@ -161,7 +162,8 @@ export function SettingsView() {
         <ul className="list-disc space-y-1 pl-5 text-[12px] text-ink-muted">
           <li>滞留は営業日（土日・祝日・年末年始を除く）で数えます。最終更新から5営業日で🟡鈍化、7営業日か期限超過で🔴頓挫リスク。完了・保留は判定しません。</li>
           <li>顧客の個人情報（氏名・メール・電話番号など）は入力しないでください。</li>
-          <li>データはこのブラウザ（localStorage）に保存しています。別の PC・ブラウザでは見えません。こまめに JSON で書き出してください。</li>
+          <li>データは Supabase に保存していて、どの PC・ブラウザでも同じものが見えます。画面に戻ったときに読み直します。同じ1件を2か所で変えたときは、後から保存したほうが残ります。</li>
+          <li>つながらないときは見るだけになります。自動の控えは取っていないので、ときどき JSON で書き出してください。</li>
           <li>外部ツール（BigQuery・HubSpot・Slack など）とはつないでいません。</li>
         </ul>
       </Card>
@@ -210,7 +212,7 @@ function InlineAdd({ placeholder, onAdd }: { placeholder: string; onAdd: (name: 
   );
 }
 
-function DataCard({ data, onReplace }: { data: PgeData; onReplace: (d: PgeData, message: string) => void }) {
+function DataCard({ data, onReplace }: { data: PgeData; onReplace: (d: PgeData, message: string) => Promise<string | null> }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -224,6 +226,11 @@ function DataCard({ data, onReplace }: { data: PgeData; onReplace: (d: PgeData, 
     URL.revokeObjectURL(url);
   };
 
+  const run = async (d: PgeData, message: string) => {
+    const failed = await onReplace(d, message);
+    setError(failed && `入れ替えられませんでした（いまのデータはそのままです）：${failed}`);
+  };
+
   const onFile = async (file: File) => {
     setError(null);
     const r = parseImport(await file.text());
@@ -233,11 +240,11 @@ function DataCard({ data, onReplace }: { data: PgeData; onReplace: (d: PgeData, 
     }
     const d = r.data;
     const ok = window.confirm(
-      `「${file.name}」を取り込み、いまのデータを置き換えます。\n` +
+      `「${file.name}」を取り込み、いまのデータを置き換えます（ほかの PC で見ている分も変わります）。\n` +
         `親プロジェクト ${d.initiatives.length}件・タスク ${d.initiative_tasks.length}件・マイルストーン ${d.milestones.length}件・カテゴリー ${d.categories.length}件\n\n` +
         `いまのデータ（親プロジェクト ${data.initiatives.length}件）は消えます。先に書き出しておくことをおすすめします。よろしいですか？`,
     );
-    if (ok) onReplace(d, `取り込みました（親プロジェクト ${d.initiatives.length}件）`);
+    if (ok) await run(d, `取り込みました（親プロジェクト ${d.initiatives.length}件）`);
   };
 
   return (
@@ -269,8 +276,8 @@ function DataCard({ data, onReplace }: { data: PgeData; onReplace: (d: PgeData, 
         <Button
           variant="danger"
           onClick={() => {
-            if (window.confirm("いまのデータを消して、初期データ（2027年1〜5月のプリセット）に戻します。よろしいですか？")) {
-              onReplace(buildSeed(nowJst()), "初期データに戻しました");
+            if (window.confirm("いまのデータを消して、初期データ（2027年1〜5月のプリセット）に戻します。ほかの PC で見ている分も変わります。よろしいですか？")) {
+              void run(buildSeed(nowJst()), "初期データに戻しました");
             }
           }}
         >

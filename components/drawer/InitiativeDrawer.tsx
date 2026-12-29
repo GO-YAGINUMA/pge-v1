@@ -346,7 +346,7 @@ function NewInitiative({
   const submit = () => {
     if (!ok) return;
     const id = newId("ini");
-    update((d, now) => createInitiative(d, { ...draft, title: draft.title.trim() }, now, id));
+    if (!update((d, now) => createInitiative(d, { ...draft, title: draft.title.trim() }, now, id))) return;
     notify(`「${draft.title.trim()}」を追加しました`);
     openDrawer({ kind: "initiative", id });
   };

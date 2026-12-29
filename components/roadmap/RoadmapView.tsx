@@ -69,10 +69,11 @@ export function RoadmapView() {
   const changeDates = (ini: Initiative, next: { start_date: string; end_date: string }) => {
     const { initiative_id: id, start_date, end_date, updated_at } = ini;
     let stamp = "";
-    update((d, now) => {
+    const ok = update((d, now) => {
       stamp = now;
       return updateInitiative(d, id, next, now);
     });
+    if (!ok) return;
     notify(`「${ini.title}」を ${fmtShort(next.start_date)}〜${fmtShort(next.end_date)} に変えました`, () =>
       update((d, now) => {
         // ほかに変えていなければ、最終更新日も元に戻す（滞留の数え方を変えないため）

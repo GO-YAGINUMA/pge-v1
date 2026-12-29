@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { DataStoreProvider } from "@/components/store/DataStore";
 
-/** データはブラウザ（localStorage）にあるので、画面はすべてブラウザ側で組み立てる */
+/** データは開いてから /api/data で読むので、画面はすべてブラウザ側で組み立てる */
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <DataStoreProvider>

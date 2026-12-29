@@ -1,7 +1,7 @@
 "use client";
 
 /** 画面で使い回す小さな部品 */
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { textColor } from "@/lib/color";
 import { STALL_LABEL, type Stall, type StallLevel } from "@/lib/stagnation";
 import type { Category, PgeData, WorkStatus } from "@/lib/types";
@@ -10,6 +10,9 @@ import { WORK_STATUSES, WORK_STATUS_LABEL } from "@/lib/types";
 export function cx(...xs: (string | false | null | undefined)[]): string {
   return xs.filter(Boolean).join(" ");
 }
+
+/** つながらないなどで「見るだけ」のときは false（components/store/DataStore.tsx が入れる） */
+export const EditableContext = createContext(true);
 
 export function Button({
   children,
@@ -175,29 +178,37 @@ export function CommitInput({
     setSeen(value);
     setDraft(value);
   }
+  const editable = useContext(EditableContext);
+  const [focused, setFocused] = useState(false);
   const commit = () => {
+    setFocused(false);
     if (draft !== value) onCommit(draft);
+  };
+  // 打っている途中でつながらなくなったとき。打った文字は消さずに、保存していないことを示す
+  const unsaved = !editable && !focused && draft !== value;
+  const shared = {
+    "aria-label": ariaLabel,
+    value: draft,
+    placeholder,
+    readOnly: !editable,
+    title: unsaved ? "まだ保存していません" : undefined,
+    onFocus: () => setFocused(true),
+    onBlur: commit,
   };
   if (multiline) {
     return (
       <textarea
-        aria-label={ariaLabel}
-        className={cx("input min-h-16", className)}
-        value={draft}
-        placeholder={placeholder}
+        {...shared}
+        className={cx("input min-h-16", className, unsaved && "outline-2 outline-health-yellow")}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
       />
     );
   }
   return (
     <input
-      aria-label={ariaLabel}
-      className={cx("input", className)}
-      value={draft}
-      placeholder={placeholder}
+      {...shared}
+      className={cx("input", className, unsaved && "outline-2 outline-health-yellow")}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         if (e.key === "Escape") setDraft(value);
