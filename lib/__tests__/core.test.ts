@@ -354,3 +354,58 @@ describe("AI の答えを確かめる（子タスク・ボール保持者）", (
     expect(buildPrompt("メモ", ctx)).toContain("2026-12-29（火曜日");
   });
 });
+
+describe("メモの凡例にそった読み取り", () => {
+  let data = buildSeed(NOW);
+  data = { ...data, members: [...data.members, { member_id: "m_tanaka", name: "田中 一郎", affiliation: "", sort_order: 2 }] };
+  const ctx = buildMemoContext(data, TODAY);
+  const read = (t: string) => parseMemoFallback(t, ctx);
+
+  it("カテゴリー・名前・期間・担当と、└ の子タスク・◆ のマイルストーン", () => {
+    const [p, m] = read("MAeSTRO　デモ動画の制作　1月　田中\n└　構成案の作成　〜1/15　田中さん\n└ 撮影 1/21〜1/31 佐藤さん\n◆MAeSTRO　価格の発表会　1/20");
+    expect(p).toMatchObject({ kind: "project", title: "デモ動画の制作", category_id: CATEGORY.maestro, start_date: "2027-01-01", end_date: "2027-01-31", ball_holder_id: "m_tanaka" });
+    expect(p.tasks).toMatchObject([
+      { title: "構成案の作成", start_date: null, due_date: "2027-01-15", ball_holder_id: "m_tanaka" },
+      { title: "撮影", start_date: "2027-01-21", due_date: "2027-01-31", ball_holder_id: null },
+    ]);
+    expect(p.tasks[1].note).toContain("佐藤さん");
+    expect(m).toMatchObject({ kind: "milestone", title: "価格の発表会", start_date: "2027-01-20" });
+  });
+  it("字下げも子タスク。全体が字下げされて貼られたときは、いちばん浅い行を親にする", () => {
+    const [p, ...rest] = read("  経企 予算の準備 1月\n    ・資料集め 1/10");
+    expect(rest).toHaveLength(0);
+    expect(p.tasks).toMatchObject([{ title: "資料集め", due_date: "2027-01-10" }]);
+  });
+  it("「 / 」区切りでも読め、名前の中のほかのカテゴリー名は残す", () => {
+    expect(read("マエストロ / CASHIER連携の画面 / 3/20 / 八木沼")[0]).toMatchObject({ title: "CASHIER連携の画面", category_id: CATEGORY.maestro, start_date: "2027-03-20" });
+  });
+  it("今あるプロジェクトに子タスクだけ足すときは、日付を変えない", () => {
+    const [x] = read("マエストロ 年明け開発実装・ベータ版構築\n└ 動作確認 〜2/10");
+    expect(x).toMatchObject({ action: "update", target_id: "ini_maestro_beta", start_date: "2027-01-05", end_date: "2027-03-10", ball_holder_id: null });
+    expect(x.tasks).toMatchObject([{ title: "動作確認", due_date: "2027-02-10", ball_holder_id: "member_yaginuma" }]);
+  });
+  it("既存変更で、書いていないカテゴリー・レーンは動かさない", () => {
+    const [a] = read("マエストロ 展示会出展・リード獲得＆PoC事例化 4/1〜4/20");
+    expect(a).toMatchObject({ target_id: "ini_maestro_expo", lane_id: LANE.maestroMrk });
+    const [b] = read("CASHIER既存顧客PoC対応・フィードバック反映");
+    expect(b).toMatchObject({ target_id: "ini_maestro_poc", category_id: CATEGORY.maestro, lane_id: LANE.maestroDev });
+    const [c] = read("マエストロ 開発 展示会出展・リード獲得＆PoC事例化");
+    expect(c).toMatchObject({ target_id: "ini_maestro_expo", lane_id: LANE.maestroDev });
+  });
+  it("文章は「。」で分け、言い回しを外す", () => {
+    const r = read("来月MAeSTROのデモ動画を作りたい。構成案は田中さんが1/15までに書く。撮影は1月下旬に実施する予定です。");
+    expect(r.map((x) => [x.title, x.start_date, x.end_date, x.ball_holder_id])).toEqual([
+      ["デモ動画を作る", "2027-01-01", "2027-01-31", "member_yaginuma"],
+      ["構成案を書く", TODAY, "2027-01-15", "m_tanaka"],
+      ["撮影を実施", "2027-01-21", "2027-01-31", "member_yaginuma"],
+    ]);
+    expect(r.every((x) => x.category_id === CATEGORY.maestro)).toBe(true);
+  });
+  it.each([
+    ["来週", "2027-01-04", "2027-01-08"],
+    ["明日", "2026-12-30", "2026-12-30"],
+    ["再来月の中旬", "2027-02-11", "2027-02-20"],
+  ])("%s", (text, start, end) => {
+    expect(parseDateSpan(`経企 会議 ${text}`, TODAY)).toMatchObject({ start, end, deadline: false });
+  });
+});

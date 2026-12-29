@@ -3,12 +3,12 @@
  *
  *   1. 文章や箇条書きを、新規追加か既存変更か・種別（マイルストーン／プロジェクト）・名前・
  *      カテゴリー・レーン・開始日〜終了日・ボール保持者・子タスクに読み分けて「反映前プレビュー」を作る
- *      （API キーがあれば LLM。無ければこのファイルの簡易パースで、1行を1件に読む。子タスクは読まない）
+ *      （API キーがあれば LLM。無ければ、画面の凡例にそった書き方をこのファイルで読む。いまはこちらを使う）
  *   2. 人がプレビューで直して「すべて反映」→ applyMemoPlan でデータに入れる
  *
  * LLM の答えも sanitizePlan を通して、ID・日付・種別を確かめてから使う。
  */
-import { daysInMonth, isValidDate } from "@/lib/dates";
+import { addDays, addMonths, daysInMonth, isValidDate } from "@/lib/dates";
 import { addTask, createInitiative, createMilestone, newId, tasksOf, updateInitiative, updateMilestone } from "@/lib/ops";
 import { CATEGORY, LANE } from "@/lib/seed";
 import type { PgeData } from "@/lib/types";
@@ -123,11 +123,41 @@ export function buildMemoContext(data: PgeData, today: string): MemoContext {
 
 // ─── 行の分け方 ─────────────────────────────
 
-export function splitMemoLines(memo: string): string[] {
-  return memo
-    .split(/\r?\n/)
-    .map((l) => l.replace(/^\s*(?:[・･\-–—*＊●○◆◇■□▶>→]|\d+[.)．）]|[（(]\d+[)）])\s*/, "").trim())
-    .filter((l) => l.length > 0);
+const BULLET_RE = /^\s*(?:[・･\-–—*＊●○■□▶>→]|\d+[.)．）](?!\d)|[（(]\d+[)）])\s*/;
+const CHILD_RE = /^\s*[└∟┗├]\s*/;
+
+export interface MemoLine {
+  text: string;
+  /** ◆ で始まる行（マイルストーン） */
+  milestone: boolean;
+  /** 下に続く「└」か字下げの行（子タスク） */
+  children: string[];
+}
+
+/**
+ * メモを行に分ける。行の頭が「└」か、ほかより字下げしてある行は、すぐ上の行の子タスクにする。
+ * 1行に文が続いているときは「。」で分ける。
+ */
+export function splitMemoLines(memo: string): MemoLine[] {
+  const lines = memo.split(/\r?\n/).filter((l) => l.trim());
+  const indentOf = (l: string) => /^[\s　]*/.exec(l)![0].replace(/　/g, "  ").replace(/\t/g, "    ").length;
+  const base = Math.min(...lines.map(indentOf));
+  const out: MemoLine[] = [];
+  for (const raw of lines) {
+    const child = CHILD_RE.test(raw) || indentOf(raw) > base;
+    const body = raw.replace(CHILD_RE, "").replace(BULLET_RE, "").trim();
+    if (!body) continue;
+    const parent = out.at(-1);
+    if (child && parent) {
+      parent.children.push(body);
+      continue;
+    }
+    for (const t of body.split("。")) {
+      const text = t.trim();
+      if (text) out.push({ text: text.replace(/^[◆◇]\s*/, ""), milestone: /^[◆◇]/.test(text), children: [] });
+    }
+  }
+  return out.filter((l) => l.text);
 }
 
 // ─── 日付の読み取り ─────────────────────────────
@@ -139,6 +169,8 @@ export interface DateSpan {
   exact_day: boolean;
   /** 範囲（〜）で書いてあった */
   ranged: boolean;
+  /** 「1/15まで」「〜1/15」のように、終わりだけを書いてあった */
+  deadline: boolean;
   /** 行の中で日付だった部分（タイトルから外す） */
   matched: string[];
 }
@@ -193,8 +225,48 @@ function pointOf(year: number, month: number, day: number | null, part: string |
 const DATE_RE = /(?:(\d{4})\s*[年/.-]\s*)?(\d{1,2})\s*(?:月|\/)\s*(?:(\d{1,2})\s*日?)?\s*(上旬|中旬|下旬|初旬|頭|末|前半|後半)?/g;
 const CONNECTOR_RE = /^\s*(?:〜|~|～|ー|-|–|から)\s*/;
 
+const PART = "上旬|中旬|下旬|初旬|頭|末|前半|後半";
+const RELATIVE_RE = new RegExp(`(再来月|来月|今月)(?:の?(${PART}))?|(再来週|来週|今週)|(明後日|明日|今日|本日)`);
+
+/** 「来月」「来週」「明日」など、今日から数える書き方。週は月〜金にする */
+function parseRelative(text: string, today: string): Omit<DateSpan, "deadline"> | null {
+  const m = RELATIVE_RE.exec(text);
+  if (!m) return null;
+  const base = { ranged: false, matched: [m[0]] };
+  if (m[1]) {
+    const [y, mo] = addMonths(today.slice(0, 7), ["今月", "来月", "再来月"].indexOf(m[1])).split("-").map(Number);
+    const p = pointOf(y, mo, null, m[2]);
+    return { ...base, start: `${y}-${pad(mo)}-${pad(p.from)}`, end: `${y}-${pad(mo)}-${pad(p.to)}`, exact_day: false };
+  }
+  if (m[3]) {
+    const dow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+    const monday = addDays(today, -dow + 7 * ["今週", "来週", "再来週"].indexOf(m[3]));
+    return { ...base, start: monday, end: addDays(monday, 4), exact_day: false };
+  }
+  const day = addDays(today, m[4] === "明日" ? 1 : m[4] === "明後日" ? 2 : 0);
+  return { ...base, start: day, end: day, exact_day: true };
+}
+
 export function parseDateSpan(line: string, today: string): DateSpan | null {
   const text = toHalfWidth(line);
+  const abs = parseAbsolute(text, today);
+  const rel = parseRelative(text, today);
+  const span = abs ?? rel;
+  if (!span) return null;
+  const last = span.matched.join("");
+  const at = text.indexOf(last);
+  const before = at >= 0 ? (/[〜~～]\s*$/.exec(text.slice(0, at))?.[0] ?? "") : "";
+  const after = at >= 0 ? (/^\s*(?:までに?|迄に?)/.exec(text.slice(at + last.length))?.[0] ?? "") : "";
+  // 日付のすぐ後ろの「に」「の」「頃」なども名前から外す
+  const particle = !after && at >= 0 ? (/^(?:頃|ごろ|あたり|くらい)?(?:から|に|の)?/.exec(text.slice(at + last.length))?.[0] ?? "") : "";
+  return {
+    ...span,
+    deadline: !span.ranged && !!(before || after),
+    matched: [before + last + after + particle, ...(abs && rel ? rel.matched : [])],
+  };
+}
+
+function parseAbsolute(text: string, today: string): Omit<DateSpan, "deadline"> | null {
   DATE_RE.lastIndex = 0;
   const m = DATE_RE.exec(text);
   if (!m) return null;
@@ -329,65 +401,155 @@ export function findExisting(ctx: MemoContext, title: string, kind: MemoKind, ca
   return best;
 }
 
-function cleanTitle(line: string, remove: string[]): string {
-  let t = toHalfWidth(line);
-  for (const r of [...remove].sort((a, b) => b.length - a.length)) {
-    if (!r) continue;
-    t = t.replace(new RegExp(r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), " ");
-  }
-  return t.replace(/\s+/g, " ").replace(/^[\s、,：:・\-〜~]+|[\s、,：:・\-〜~]+$/g, "").trim();
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const EDGE = "\\s、,・:：";
+
+/** 言い回しを外して、名前らしくする（「〜したい」「〜する予定」など） */
+export function tidyTitle(title: string): string {
+  let t = title
+    .replace(/\s+/g, " ")
+    .replace(/^(?:あと|また|それから|それと|次に|で)[、,\s]+/, "")
+    .replace(/^[\s、,：:・\-〜~|]+|[\s、,：:・\-〜~|。]+$/g, "");
+  t = t
+    .replace(/(?:と思(?:います|ってます|っています|う|ってる)|んです|です|だ)$/, "")
+    .replace(/(?:という|との)?(?:予定|つもり)$/, "")
+    .replace(/(?:する|をする)?必要が(?:ある|あります)$/, "")
+    .replace(/をしたい$/, "")
+    .replace(/([一-龠ァ-ヶーA-Za-z]{2,})したい$/, "$1")
+    .replace(/([いきぎしちにびみり])たい$/, (_, c: string) => "うくぐすつぬぶむる"["いきぎしちにびみり".indexOf(c)])
+    .replace(/([えけげせてねべめれ])たい$/, "$1る")
+    .replace(/([一-龠ァ-ヶー]{2,})する$/, "$1");
+  return t.replace(/^[\s、,]+|[\s、,をにがは]+$/g, "").trim();
 }
 
-/** API キーが無いときの簡易パース。1行を1件に読む */
+/** 行から担当者を読む。「田中」「田中さん」「担当：田中」「@田中」。remove は名前から外す部分 */
+function readHolder(line: string, ctx: MemoContext): { name: string | null; remove: string | null } {
+  const tagged = new RegExp(`(?:担当|ボール)[：:\\s]\\s*([^${EDGE}]+)|[@＠]([^${EDGE}]+)`).exec(line);
+  if (tagged) return { name: tagged[1] ?? tagged[2], remove: tagged[0] };
+  const forms = ctx.members
+    .flatMap((m) => [m.name, m.name.replace(/\s+/g, ""), m.name.split(/\s+/)[0]])
+    .filter((n) => n.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  if (forms.length) {
+    const names = `(${[...new Set(forms)].map(esc).join("|")})`;
+    // 前後が区切られている名前か、「さん」の付いた名前だけ（会社名などの一部を拾わないため）
+    const hit = new RegExp(`(?<=^|[${EDGE}])${names}(?=$|[${EDGE}])`).exec(line) ?? new RegExp(`${names}(?:さん|氏)(?:が|に|へ|の|は)?`).exec(line);
+    if (hit) return { name: hit[1], remove: hit[0] };
+  }
+  const unknown = new RegExp(`(?<=^|[${EDGE}])([^${EDGE}]{1,8}?さん)(?=$|[${EDGE}])`).exec(line);
+  return unknown ? { name: unknown[1], remove: unknown[0] } : { name: null, remove: null };
+}
+
+/** 日付・担当を外した残り。「構成案は（田中さんが）書く」は「構成案を書く」にする */
+function stripParts(line: string, parts: (string | null | undefined)[]): string {
+  let t = toHalfWidth(line);
+  for (const p of parts) if (p) t = t.replace(p, "\u0000");
+  return t.replace(/は[\s、,]*\u0000[\s、,\u0000]*(?=[^\s\u0000])/, "を").replace(/\u0000/g, " ");
+}
+
+/** カテゴリーを読む。行の頭に書いてあればそれを優先し、区切られている（か「の」が続く）ときだけ名前から外す */
+function readCategory(text: string, ctx: MemoContext): { id: string | null; rest: string; /** 名前の一部ではなく、カテゴリーとして区切って書いてある */ explicit: boolean } {
+  const entries = categoryEntries(ctx);
+  const t = text.trim();
+  const lead = entries
+    .flatMap((e) => e.words.map((w) => ({ id: e.id, w })))
+    .filter((x) => new RegExp(`^${esc(x.w)}(?=$|[${EDGE}])`, "i").test(t))
+    .sort((a, b) => b.w.length - a.w.length)[0];
+  if (lead) return { id: lead.id, rest: t.slice(lead.w.length).trim(), explicit: true };
+  const hit = findHits(t, entries);
+  if (!hit) return { id: null, rest: t, explicit: false };
+  let rest = t;
+  for (const w of [...hit.words].sort((a, b) => b.length - a.length)) {
+    rest = rest.replace(new RegExp(`(^|[${EDGE}])${esc(w)}(?:の|(?=$|[${EDGE}]))`, "i"), "$1");
+  }
+  return { id: hit.id, rest: rest.trim() || t, explicit: rest !== t };
+}
+
+/** 書き方の見本（画面の凡例）にそって読む。AI は使わない。1行（1文）を1件に、「└」の行を子タスクにする */
 export function parseMemoFallback(memo: string, ctx: MemoContext): MemoPlanItem[] {
-  const firstCategory = ctx.categories[0]?.id ?? "";
-  return splitMemoLines(memo).map((line, idx) => {
+  let lastCategory: string | null = null;
+  return splitMemoLines(memo).map((l, idx) => {
+    const key = `memo_${idx}`;
+    // 「 / 」「｜」で区切って書いても読めるようにする
+    const line = l.text.replace(/\s[/／]\s/g, " ").replace(/[｜|\t　]/g, " ");
     const notes: string[] = [];
-    const cat = findHits(line, categoryEntries(ctx));
-    const categoryId = cat?.id ?? firstCategory;
-    if (!cat) notes.push("カテゴリーが読めなかったので先頭のカテゴリーにしました");
-
-    const lane = findHits(line, laneEntries(ctx, categoryId));
-    const laneId = lane?.id ?? ctx.lanes.find((l) => l.category_id === categoryId)?.id ?? "";
-    if (!lane) notes.push("レーンは既定（いちばん上）にしました");
-
     const span = parseDateSpan(line, ctx.today);
-    const remove = [...(span?.matched ?? []), ...(cat?.words ?? [])];
-    const title = cleanTitle(line, remove) || line;
+    const who = readHolder(line, ctx);
+    const cat = readCategory(stripParts(line, [...(span?.matched ?? []), who.remove]), ctx);
+    let categoryId = cat.id ?? lastCategory ?? ctx.categories[0]?.id ?? "";
+    const categoryNote = cat.id ? null : lastCategory ? "カテゴリーが書いていないので、上の行と同じにしました" : "カテゴリーが読めなかったので先頭のカテゴリーにしました";
 
-    const kind: MemoKind = span && !span.ranged && MILESTONE_RE.test(title) ? "milestone" : "project";
-    let start = span?.start ?? ctx.today;
-    let end = span?.end ?? ctx.today;
-    if (!span) notes.push("日付が読めなかったので今日にしました");
+    // カテゴリーのすぐ後ろにレーンの名前があれば、それに決める
+    const lanes = ctx.lanes.filter((x) => x.category_id === categoryId);
+    const named = lanes.flatMap((x) => [x.name, x.code].map((w) => ({ id: x.id, w }))).find(({ w }) => w && cat.rest.toLowerCase().startsWith(`${w.toLowerCase()} `));
+    const lane = named ?? findHits(line, laneEntries(ctx, categoryId));
+    let laneId = lane?.id ?? lanes[0]?.id ?? "";
+    const title = tidyTitle(named ? cat.rest.slice(named.w.length) : cat.rest) || l.text;
+
+    const kind: MemoKind = l.children.length === 0 && (l.milestone || (!!span && !span.ranged && MILESTONE_RE.test(title))) ? "milestone" : "project";
+    if (l.milestone && l.children.length) notes.push("子タスクがあるので、プロジェクトにしました");
+    const existing = findExisting(ctx, title, kind, categoryId);
+    const target = existing ? ctx.existing.find((e) => e.id === existing.id) : undefined;
+    if (target) {
+      // 既存変更で書いていないカテゴリー・レーンは、いまのままにする
+      if (!cat.explicit) categoryId = target.category_id;
+      if (!named && target.lane_id && categoryId === target.category_id) laneId = target.lane_id;
+      notes.push(`既存の「${target.title}」と似ているので変更にしました`);
+    } else {
+      if (categoryNote) notes.push(categoryNote);
+      if (!lane && kind === "project") notes.push("レーンは既定（いちばん上）にしました");
+    }
+    lastCategory = categoryId;
+
+    let start = span?.start ?? target?.start_date ?? ctx.today;
+    let end = span?.end ?? target?.end_date ?? ctx.today;
+    if (!span) notes.push(target ? "期間が書いていないので、日付は変えません" : "期間が読めなかったので今日にしました");
+    else if (span.deadline && kind === "project") {
+      // 「1/15まで」は終わりだけ。始まりは今日（既存なら今のまま）
+      start = target?.start_date ?? ctx.today;
+    }
     if (kind === "milestone") {
-      if (span && !span.exact_day) notes.push("日が書いていないので期間の初日に置きました");
-      end = start;
-    } else if (span && span.exact_day && !span.ranged) {
-      // 「5/15 ◯◯」のように1日だけのプロジェクト
+      if (span?.deadline) start = end;
+      if (span && !span.exact_day) notes.push(span.deadline ? "日が書いていないので期間の最後の日に置きました" : "日が書いていないので期間の初日に置きました");
       end = start;
     }
-
-    const existing = findExisting(ctx, title, kind, categoryId);
-    if (existing) notes.push(`既存の「${existing.title}」と似ているので変更にしました`);
     if (start > end) [start, end] = [end, start];
 
+    const holder = kind === "project" ? resolveHolder(who.name, ctx, target ? null : ctx.me_id) : { id: null, note: null };
+    if (holder.note) notes.push(holder.note);
+    const tasks = l.children.map((c) => readTaskLine(c, ctx));
+
     return {
-      key: `memo_${idx}`,
-      source_line: line,
+      key,
+      source_line: [l.milestone ? `◆${l.text}` : l.text, ...l.children.map((c) => `└ ${c}`)].join("\n"),
       include: true,
-      action: existing ? "update" : "create",
-      target_id: existing?.id ?? null,
+      action: target ? "update" : "create",
+      target_id: target?.id ?? null,
       kind,
       title,
       category_id: categoryId,
       lane_id: laneId,
       start_date: start,
       end_date: end,
-      ball_holder_id: existing ? null : ctx.me_id,
-      tasks: [],
+      ball_holder_id: holder.id,
+      tasks: sanitizeTasks(tasks, key, holder.id ?? target?.ball_holder_id ?? null, ctx, target?.tasks ?? []),
       note: notes.join("／"),
     };
   });
+}
+
+/** 子タスクの行。1日だけ書いてあるとき・「〜まで」のときは期限にする */
+function readTaskLine(text: string, ctx: MemoContext) {
+  const line = text.replace(/\s[/／]\s/g, " ").replace(/[｜|\t　]/g, " ");
+  const span = parseDateSpan(line, ctx.today);
+  const who = readHolder(line, ctx);
+  const onlyDue = !!span && (span.deadline || (span.exact_day && !span.ranged));
+  return {
+    title: tidyTitle(stripParts(line, [...(span?.matched ?? []), who.remove])) || text,
+    ball_holder: who.name,
+    start_date: span && !onlyDue ? span.start : null,
+    due_date: span?.end ?? null,
+  };
 }
 
 /** 書かれた名前から登録済みのメンバーを探す。「田中さん」「田中（営業）」のような書き方も読む。2人以上に当てはまるときは選ばない */

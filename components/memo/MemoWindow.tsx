@@ -31,12 +31,22 @@ import type { PgeData } from "@/lib/types";
 import { lanesOf, sortedCategories } from "@/lib/view";
 import { BAR_H, clampRect, defaultRect, resizeRect, type ResizeEdge, type Viewport, type WinRect } from "@/lib/window-rect";
 
-const EXAMPLE = "来月MAeSTROのデモ動画を作りたい。構成案は1/15までに自分が書いて、撮影は1月下旬。\n\n・マエストロ 5月 展示会●●出展決定\n・経企 5月中旬〜下旬 福岡出張";
+/** 書き方の見本。カテゴリーと担当は、いま登録してあるものを使う */
+function memoExample(data: PgeData) {
+  const cat = sortedCategories(data)[0]?.short_name ?? "カテゴリー";
+  const who = (data.members.find((m) => m.member_id === data.me_member_id) ?? data.members[0])?.name ?? "";
+  const rows = [
+    { label: "プロジェクト", cells: [cat, "デモ動画の制作", "1月", who] },
+    { label: "子タスク", cells: ["└", "構成案の作成", "〜1/15", who] },
+    { label: "マイルストーン", cells: [`◆${cat}`, "価格の決定", "1/20", ""] },
+  ];
+  return { rows, text: rows.map((r) => r.cells.filter(Boolean).join("　")).join("\n") };
+}
 
 const ENGINE_LABEL: Record<MemoEngine, string> = {
   anthropic: "AI（Claude）で整理しました",
   gemini: "AI（Gemini）で整理しました",
-  fallback: "AI を使わない簡単な読み取りです",
+  fallback: "書き方の凡例にそって読み取りました",
 };
 
 /** つかめる辺と角。角は辺より手前に置く */
@@ -59,6 +69,56 @@ function Field({ label, className, children }: { label: string; className?: stri
       <span className="mb-0.5 block text-[10px] text-ink-muted">{label}</span>
       {children}
     </label>
+  );
+}
+
+const LEGEND = [
+  { name: "カテゴリー", color: "#6d4fd8" },
+  { name: "名前", color: "#20201d" },
+  { name: "期間", color: "#2c5ea8" },
+  { name: "担当（任意）", color: "#2f7d4f" },
+];
+
+/** 書き方の凡例。見ながら書けるように、いつも出しておく（押すとたためる） */
+function MemoLegend({ data, rows }: { data: PgeData; rows: { label: string; cells: string[] }[] }) {
+  return (
+    <details open className="mb-2 shrink-0 rounded-md border border-line bg-surface-sub px-2.5 py-1.5 text-[11px]">
+      <summary className="cursor-pointer font-bold">書き方の凡例（1行に1件・間は空白で区切る）</summary>
+      <table className="mt-1.5 w-full">
+        <thead>
+          <tr className="text-left">
+            <th aria-label="種類" />
+            {LEGEND.map((l) => (
+              <th key={l.name} className="pb-1 pr-2">
+                <span className="whitespace-nowrap rounded px-1.5 py-0.5" style={{ color: l.color, background: `${l.color}14` }}>
+                  {l.name}
+                </span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <th scope="row" className="whitespace-nowrap pr-2 text-left font-normal text-ink-muted">{r.label}</th>
+              {r.cells.map((c, i) => (
+                <td key={i} className="whitespace-nowrap py-0.5 pl-1.5 pr-2 font-bold" style={{ color: LEGEND[i].color }}>
+                  {c}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 border-t border-line pt-1 text-ink-muted">
+        <dt className="font-bold">カテゴリー</dt>
+        <dd>{sortedCategories(data).map((c) => c.short_name).join("・")}</dd>
+        <dt className="font-bold">子タスク</dt>
+        <dd>行の頭に「└」か空白を入れる（すぐ上の行の子になる）</dd>
+        <dt className="font-bold">期間</dt>
+        <dd>5/20・1/10〜1/31・5月中旬・来月・来週・〜1/15（期限だけ）</dd>
+      </dl>
+    </details>
   );
 }
 
@@ -109,6 +169,7 @@ export function MemoWindow({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  const example = memoExample(data);
   const visible = win.open || !!pip.pip;
   useEffect(() => {
     if (!visible) return;
@@ -256,11 +317,12 @@ export function MemoWindow({
     <>
       {!items && (
         <div className="flex min-h-0 flex-1 flex-col p-3">
+          {!aiReady && <MemoLegend data={data} rows={example.rows} />}
           <textarea
             autoFocus={focusOnOpen}
             aria-label="メモ"
             className="input min-h-0 flex-1 resize-none font-mono text-[13px]"
-            placeholder={`${aiReady === false ? "1行に1件ずつ書いてください" : "話し言葉の文章でも、箇条書きでも大丈夫です"}\n\n${EXAMPLE}`}
+            placeholder={aiReady ? "話し言葉の文章でも、箇条書きでも大丈夫です" : `1行に1件。上の凡例の順に、空白で区切って書きます\n\n${example.text}`}
             value={memo}
             readOnly={busy}
             onChange={(e) => setMemo(e.target.value)}
@@ -268,24 +330,19 @@ export function MemoWindow({
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) void organize();
             }}
           />
-          {aiReady === false && (
-            <p className="mt-2 shrink-0 rounded bg-health-yellow-bg px-2 py-1 text-[11px]">
-              <b>AI はまだ使えません（鍵が未登録）。</b>1行を1件として読み、文章はほぼそのまま名前になります。
-            </p>
-          )}
           <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2">
             {result ? (
               <span role="status" className="text-[11px] font-bold text-health-green">{result}</span>
             ) : memo ? (
               <span className="text-[11px] text-ink-muted">自動で保存しています</span>
             ) : (
-              <Button size="sm" variant="plain" onClick={() => setMemo(EXAMPLE)}>
+              <Button size="sm" variant="plain" onClick={() => setMemo(example.text)}>
                 例を入れる
               </Button>
             )}
             <Button variant="primary" className="ml-auto" onClick={organize} disabled={!memo.trim() || busy} title="⌘/Ctrl + Enter でも整理できます">
               <WandSparkles size={14} />
-              {busy ? "整理しています…" : aiReady === false ? "整理する" : "AIで整理する"}
+              {busy ? "整理しています…" : aiReady ? "AIで整理する" : "整理する"}
             </Button>
           </div>
         </div>
@@ -295,7 +352,7 @@ export function MemoWindow({
         <>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
-              {engine && <span className={cx("rounded px-2 py-0.5 font-bold", engine === "fallback" ? "bg-health-yellow-bg" : "bg-surface-sub")}>{ENGINE_LABEL[engine]}</span>}
+              {engine && <span className={cx("rounded px-2 py-0.5 font-bold", "bg-surface-sub")}>{ENGINE_LABEL[engine]}</span>}
               {warning && <span className="font-bold text-health-yellow">{warning}</span>}
             </div>
             <ul className="space-y-2">
@@ -308,7 +365,7 @@ export function MemoWindow({
                   <li key={it.key} className={cx("rounded-md border border-line p-2.5", !it.include && "opacity-45")}>
                     <label className="mb-2 flex items-start gap-2 text-[12px]">
                       <input type="checkbox" className="mt-0.5" checked={it.include} onChange={(e) => patch(it.key, { include: e.target.checked })} />
-                      <span className="min-w-0 break-words text-ink-muted">
+                      <span className="min-w-0 whitespace-pre-line break-words text-ink-muted">
                         {it.source_line}
                         {it.note && <span className="ml-2 font-bold text-health-yellow">※ {it.note}</span>}
                       </span>
