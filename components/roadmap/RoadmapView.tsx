@@ -317,7 +317,8 @@ function MilestoneRow({
   const visible = milestones.filter((m) => m.date >= rangeStart && m.date <= rangeEnd);
   const hidden = milestones.filter((m) => !visible.includes(m));
   const placed = stackMilestones(visible, pos, today);
-  const lines = Math.max(1, ...placed.map((p) => p.line + 1));
+  // 「表示期間の外に n 件」は見出しの下の行に出すので、2行分の高さを取る
+  const lines = Math.max(hidden.length ? 2 : 1, ...placed.map((p) => p.line + 1));
   return (
     <div className="flex" style={{ height: lines * MS_LINE_H + 4 }}>
       <div className="shrink-0 border-r border-line px-3 pt-1 text-[11px] text-ink-muted" style={{ width: LABEL_W }}>
@@ -325,11 +326,11 @@ function MilestoneRow({
         {hidden.length > 0 && (
           <button
             type="button"
-            className="ml-1 rounded font-bold underline underline-offset-2 hover:text-ink"
+            className="block whitespace-nowrap rounded font-bold underline underline-offset-2 hover:text-ink"
             title={`表示している期間の外にあります。押すと、見えるところまで動かします\n${hidden.map((m) => `${m.date.replaceAll("-", "/")} ${m.title}`).join("\n")}`}
             onClick={() => onShow(hidden[0].date)}
           >
-            範囲外 {hidden.length}
+            表示期間の外に{hidden.length}件
           </button>
         )}
       </div>
