@@ -5,7 +5,7 @@
 - リポジトリ：`GO-YAGINUMA/pge-v1`（`main`。Vercel が push のたびに自動でデプロイ）
 - 本番の URL：**https://pge-v1.vercel.app**（ベーシック認証）
 - Vercel：チーム Uniaim_TEST のプロジェクト `pge-v1`。環境変数は4つ（`BASIC_AUTH_USER`・`BASIC_AUTH_PASSWORD`・`SUPABASE_URL`・`SUPABASE_SECRET_KEY`。すべて Production だけ）
-- Supabase：組織 uniaim（Free）のプロジェクト PGE（東京）。`supabase/schema.sql` は Vol.17 の版（`todos` の表を追加）を実行したと、ユーザーから聞いている
+- Supabase：組織 uniaim（Free）のプロジェクト PGE（東京）。`supabase/schema.sql` は Vol.17 の版（`todos` の表を追加）まで実行済み
 - 設計図（キャンバス）：https://claude.ai/artifact/Hrr9B719126JtDLkg45ChZ の **12段目**（ボード y=56284、横は 1520px おき。x=47120 に Vol.17 の付箋。次に足すときは x=48640 から）
 
 ## 1. Vol.17 で本番に入れたもの
@@ -14,9 +14,9 @@
 - **保存先が古い版のとき**：`pge_load` に `todos` が無ければ「保存先の準備がまだです」と出して止める（黙って消えないように）
 - **「範囲外 n」→「表示期間の外に n件」**（見出しの下の行に出す）
 
-## 2. Vol.18 の最初に確かめること
+## 2. 本番での確認
 
-- 本番の「今日」で、用事と子タスクを入れて再読み込みしても残るか（**Vol.17 の終わりの時点で、返事はまだ**）。「保存先の準備がまだです」と出るなら、`supabase/schema.sql` をもう一度実行してもらう
+- 本番の「今日」で、用事と子タスクが再読み込みしても残ることを、ユーザーが確認済み（2026-12-29）。Vol.17 に残っている作業はない
 
 ## 3. 気づいていること（まだ直していない）
 
