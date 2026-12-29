@@ -5,6 +5,22 @@
 @import "@fontsource/biz-udgothic/700.css";
 @import "tailwindcss";
 
+/* 連携の「⇄」は BIZ UDゴシックだと小さくつぶれるので、この1字だけ Noto Sans JP を使う */
+@font-face {
+  font-family: "PGE Arrow";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-400-normal-62.woff2") format("woff2");
+  unicode-range: U+21C4;
+}
+@font-face {
+  font-family: "PGE Arrow";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-700-normal-62.woff2") format("woff2");
+  unicode-range: U+21C4;
+}
+
 /*
  * 仮配色（PoC 001 と同じ）。白・グレー基調、アクセントは黄橙。
  * 滞留アラートの色（黄・赤）は、必ず文字（鈍化・頓挫リスク）と一緒に出す。
@@ -44,7 +60,7 @@
   --color-health-green-bg: var(--health-green-bg);
   --color-health-none: var(--health-none);
   --color-health-none-bg: var(--health-none-bg);
-  --font-sans: "Noto Sans JP", "BIZ UDGothic", "Hiragino Sans", system-ui, sans-serif;
+  --font-sans: "PGE Arrow", "Noto Sans JP", "BIZ UDGothic", "Hiragino Sans", system-ui, sans-serif;
 }
 
 body {
