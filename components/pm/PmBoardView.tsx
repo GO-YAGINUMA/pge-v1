@@ -185,9 +185,13 @@ function Card({ ini, stall, onOpen }: { ini: Initiative; stall: InitiativeStall;
       </div>
       <div className="wrap-title text-[13px] font-bold leading-snug">{ini.title}</div>
       {collab && <div className="mt-0.5 text-[10px] font-bold text-ink-muted">{collab}</div>}
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-ink-muted">
+        <span className="whitespace-nowrap">開始 <b className="text-ink">{fmtShort(ini.start_date)}</b></span>
+        <span aria-hidden>→</span>
+        <span className="whitespace-nowrap">期限 <b className="text-ink">{fmtShort(ini.end_date)}</b></span>
+      </div>
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
         <span>ボール：<b className="text-ink">{memberName(data, ini.ball_holder_id)}</b></span>
-        <span>期限 {fmtShort(ini.end_date)}</span>
         <span>更新 {idle}営業日前</span>
       </div>
       {tasks.length > 0 && (
