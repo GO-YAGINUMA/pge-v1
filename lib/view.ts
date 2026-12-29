@@ -103,15 +103,47 @@ export function buildRoadmap(data: PgeData, tab: TabId): RoadmapGroup[] {
   });
 }
 
-/** 1つの行の中で期間が重なるバーを段に分ける（重ならないよう下にずらす） */
-export function stackBars(items: readonly Initiative[]): Initiative[][] {
-  const tracks: Initiative[][] = [];
-  for (const i of items) {
-    const track = tracks.find((t) => t.at(-1)!.end_date < i.start_date);
-    if (track) track.push(i);
-    else tracks.push([i]);
-  }
-  return tracks.length > 0 ? tracks : [[]];
+/** バーの文字の幅の目安（px）。全角と半角で数える */
+export function textWidth(text: string, px: number): number {
+  let em = 0;
+  for (const ch of text) em += ch.codePointAt(0)! > 0xff ? 1 : 0.62;
+  return em * px;
+}
+
+export interface PlacedBar {
+  initiative: Initiative;
+  /** 上から何段目か */
+  track: number;
+  /** 名前がバーに入りきらないとき、どちら側にはみ出させるか */
+  spill: "right" | "left";
+}
+
+const BAR_GAP = 8;
+
+/**
+ * 1つの行のバーを、はみ出した名前も含めて重ならないように段に分ける。
+ * 名前は右にはみ出させる。右端に届いてしまうときだけ左にはみ出させる。
+ * span はバーの左端と右端（px。表示範囲の外なら null）、label は中身を全部出すのに要る幅（px）。
+ */
+export function placeBars(
+  items: readonly Initiative[],
+  span: (i: Initiative) => { left: number; right: number } | null,
+  label: (i: Initiative) => number,
+  width: number,
+): PlacedBar[] {
+  const tracks: { from: number; to: number }[][] = [];
+  return items.flatMap((initiative): PlacedBar[] => {
+    const s = span(initiative);
+    if (!s) return [];
+    const need = Math.max(label(initiative), s.right - s.left);
+    const spill = s.left + need > width && s.right - need >= 0 ? "left" : "right";
+    const from = spill === "left" ? s.right - need : s.left;
+    const to = spill === "left" ? s.right : s.left + need;
+    let track = tracks.findIndex((t) => t.every((o) => to + BAR_GAP <= o.from || o.to + BAR_GAP <= from));
+    if (track < 0) track = tracks.push([]) - 1;
+    tracks[track].push({ from, to });
+    return [{ initiative, track, spill }];
+  });
 }
 
 // ─── アラートの集計 ─────────────────────────────

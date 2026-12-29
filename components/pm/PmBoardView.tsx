@@ -183,7 +183,7 @@ function Card({ ini, stall, onOpen }: { ini: Initiative; stall: InitiativeStall;
         <CategoryTag small category={categoryOf(data, ini.lead_category_id)} />
         <span className="text-[10px] text-ink-muted">{laneLabel(laneOf(data, ini.lane_id))}</span>
       </div>
-      <div className="text-[13px] font-bold leading-snug">{ini.title}</div>
+      <div className="wrap-title text-[13px] font-bold leading-snug">{ini.title}</div>
       {collab && <div className="mt-0.5 text-[10px] font-bold text-ink-muted">{collab}</div>}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
         <span>ボール：<b className="text-ink">{memberName(data, ini.ball_holder_id)}</b></span>

@@ -5,17 +5,21 @@
  * バーの色は滞留アラートと同期（🟡鈍化・🔴頓挫リスク）。バーを押すと右から詳細ドロワー。
  */
 import { ChevronLeft, ChevronRight, Diamond, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
 import { Button, STALL_STYLE, cx } from "@/components/ui";
+import { textColor } from "@/lib/color";
 import { addMonths, diffDays, fmtShort, monthEnd, monthStart } from "@/lib/dates";
 import { STALL_LABEL, type InitiativeStall } from "@/lib/stagnation";
 import type { Initiative, Milestone, PgeData } from "@/lib/types";
-import { ALL_TAB_LABEL, buildRoadmap, categoryOf, countAlerts, memberName, stackBars, stallMap } from "@/lib/view";
+import { ALL_TAB_LABEL, buildRoadmap, categoryOf, countAlerts, memberName, placeBars, stallMap, textWidth } from "@/lib/view";
 
 const LABEL_W = 196;
 const TRACK_H = 34;
+/** 表のいちばん狭い幅 */
+const MIN_TABLE_W = 1000;
+const MIN_BAR_W = 26;
 
 /** 初期表示：2027年1月〜6月 */
 const DEFAULT_START = "2027-01";
@@ -26,6 +30,18 @@ export function RoadmapView() {
   const { tab, openDrawer } = useNav();
   const [startYm, setStartYm] = useState(DEFAULT_START);
   const [months, setMonths] = useState(DEFAULT_MONTHS);
+
+  // 名前がバーに入るかを見るため、表の実際の幅を測る
+  const tableRef = useRef<HTMLDivElement>(null);
+  const [tableW, setTableW] = useState(MIN_TABLE_W);
+  useEffect(() => {
+    const el = tableRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setTableW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const timelineW = tableW - LABEL_W;
 
   const [sy, sm] = startYm.split("-").map(Number);
   const endYm = addMonths(startYm, months - 1);
@@ -41,6 +57,13 @@ export function RoadmapView() {
     const [y, m] = ym.split("-").map(Number);
     return { ym, y, m, left: pos(monthStart(y, m)), width: (diffDays(monthStart(y, m), monthEnd(y, m)) + 1) / total };
   });
+
+  const barSpan = (i: Initiative) => {
+    if (i.end_date < rangeStart || i.start_date > rangeEnd) return null;
+    const left = pos(i.start_date) * timelineW;
+    const right = Math.min((diffDays(rangeStart, i.end_date) + 1) / total, 1) * timelineW;
+    return { left, right: Math.max(right, left + MIN_BAR_W) };
+  };
 
   const groups = buildRoadmap(data, tab);
   const stalls = stallMap(data, today);
@@ -101,7 +124,7 @@ export function RoadmapView() {
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-        <div className="relative min-w-[1000px]">
+        <div ref={tableRef} className="relative" style={{ minWidth: MIN_TABLE_W }}>
           {/* 月の見出し */}
           <div className="sticky top-0 z-10 flex h-9 border-b border-line bg-surface-sub text-[12px] font-bold">
             <div className="shrink-0 border-r border-line px-3 py-2 text-ink-muted" style={{ width: LABEL_W }}>
@@ -134,7 +157,7 @@ export function RoadmapView() {
             <section key={g.category.category_id} className="relative border-b border-line last:border-b-0" aria-label={g.category.name}>
               <div className="flex items-center gap-2 px-3 py-1.5" style={{ background: `${g.category.color}0d` }}>
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: g.category.color }} aria-hidden />
-                <span className="text-[13px] font-bold" style={{ color: g.category.color }}>
+                <span className="text-[13px] font-bold" style={{ color: textColor(g.category.color) }}>
                   {g.category.name}
                 </span>
                 <span className="ml-auto flex gap-1">
@@ -152,9 +175,10 @@ export function RoadmapView() {
                 <MilestoneRow milestones={g.milestones} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
 
                 {g.rows.map((row) => {
-                  const tracks = stackBars(row.initiatives);
+                  const bars = placeBars(row.initiatives, barSpan, (i) => barLabelWidth(i, data, stalls.get(i.initiative_id)!, row.borrowed), timelineW);
+                  const trackCount = Math.max(1, ...bars.map((b) => b.track + 1));
                   return (
-                    <div key={row.key} className="flex border-t border-line/60" style={{ minHeight: tracks.length * TRACK_H + 10 }}>
+                    <div key={row.key} className="flex border-t border-line/60" style={{ minHeight: trackCount * TRACK_H + 10 }}>
                       <div className={cx("group shrink-0 border-r border-line px-3 py-2 text-[12px]", row.borrowed && "italic text-ink-muted")} style={{ width: LABEL_W }}>
                         <div className="flex items-start gap-1">
                           <span className="flex-1 leading-snug">{row.label}</span>
@@ -171,22 +195,21 @@ export function RoadmapView() {
                         </div>
                       </div>
                       <div className="relative flex-1 py-[5px]">
-                        {tracks.map((track, ti) =>
-                          track.map((ini) => (
-                            <Bar
-                              key={ini.initiative_id}
-                              ini={ini}
-                              data={data}
-                              stall={stalls.get(ini.initiative_id)!}
-                              top={5 + ti * TRACK_H}
-                              rangeStart={rangeStart}
-                              rangeEnd={rangeEnd}
-                              pos={pos}
-                              borrowed={row.borrowed}
-                              onOpen={() => openDrawer({ kind: "initiative", id: ini.initiative_id })}
-                            />
-                          )),
-                        )}
+                        {bars.map(({ initiative: ini, track, spill }) => (
+                          <Bar
+                            key={ini.initiative_id}
+                            ini={ini}
+                            data={data}
+                            stall={stalls.get(ini.initiative_id)!}
+                            top={5 + track * TRACK_H}
+                            spill={spill}
+                            rangeStart={rangeStart}
+                            rangeEnd={rangeEnd}
+                            pos={pos}
+                            borrowed={row.borrowed}
+                            onOpen={() => openDrawer({ kind: "initiative", id: ini.initiative_id })}
+                          />
+                        ))}
                       </div>
                     </div>
                   );
@@ -261,7 +284,7 @@ function MilestoneRow({
           type="button"
           onClick={() => onOpen(m.milestone_id)}
           className="absolute z-[6] flex -translate-x-[6px] items-center gap-1 whitespace-nowrap rounded bg-surface/90 px-0.5 text-[11px] font-bold hover:bg-surface-sub"
-          style={{ left: at(pos(m.date)), top: 3 + line * MS_LINE_H, color }}
+          style={{ left: at(pos(m.date)), top: 3 + line * MS_LINE_H, color: textColor(color) }}
           title={`${m.date.replaceAll("-", "/")} ${m.title}`}
         >
           <span className="inline-block h-[11px] w-[11px] rotate-45 border-2 border-white shadow" style={{ background: color }} aria-hidden />
@@ -272,11 +295,39 @@ function MilestoneRow({
   );
 }
 
+/** バーに出す連携の表記 */
+function collabText(ini: Initiative, data: PgeData, borrowed: boolean): string {
+  const names = ini.collaborator_category_ids.map((c) => categoryOf(data, c)?.short_name).filter(Boolean);
+  if (names.length === 0) return "";
+  return `⇄ ${borrowed ? categoryOf(data, ini.lead_category_id)?.short_name : names.join("・")}`;
+}
+
+function taskText(ini: Initiative, data: PgeData): string {
+  const tasks = data.initiative_tasks.filter((t) => t.initiative_id === ini.initiative_id);
+  return tasks.length > 0 ? `${tasks.filter((t) => t.status === "done").length}/${tasks.length}` : "";
+}
+
+/** バーの中身を全部出すのに要る幅の目安（px）。Bar の並びに合わせる */
+function barLabelWidth(ini: Initiative, data: PgeData, stall: InitiativeStall, borrowed: boolean): number {
+  const collab = collabText(ini, data, borrowed);
+  const tasks = taskText(ini, data);
+  return (
+    22 +
+    textWidth(ini.title, 12) +
+    (collab ? textWidth(collab, 10) + 14 : 0) +
+    (tasks ? textWidth(tasks, 10) + 4 : 0) +
+    (stall.level !== "ok" ? 22 : 0) +
+    (ini.status === "done" ? 16 : 0) +
+    20 // 範囲の外に続く印（‹ ›）の分
+  );
+}
+
 function Bar({
   ini,
   data,
   stall,
   top,
+  spill,
   rangeStart,
   rangeEnd,
   pos,
@@ -287,13 +338,13 @@ function Bar({
   data: PgeData;
   stall: InitiativeStall;
   top: number;
+  spill: "right" | "left";
   rangeStart: string;
   rangeEnd: string;
   pos: (d: string) => number;
   borrowed: boolean;
   onOpen: () => void;
 }) {
-  if (ini.end_date < rangeStart || ini.start_date > rangeEnd) return null;
   const cat = categoryOf(data, ini.lead_category_id);
   const color = cat?.color ?? "#888";
   const left = pos(ini.start_date < rangeStart ? rangeStart : ini.start_date);
@@ -302,9 +353,8 @@ function Bar({
   const right = endPlus / total;
   const s = STALL_STYLE[stall.level];
   const done = ini.status === "done";
-  const tasks = data.initiative_tasks.filter((t) => t.initiative_id === ini.initiative_id);
-  const doneTasks = tasks.filter((t) => t.status === "done").length;
-  const collabs = ini.collaborator_category_ids.map((c) => categoryOf(data, c)?.short_name).filter(Boolean);
+  const tasks = taskText(ini, data);
+  const collab = collabText(ini, data, borrowed);
   const label = [
     ini.title,
     `${ini.start_date.replaceAll("-", "/")}〜${ini.end_date.replaceAll("-", "/")}`,
@@ -320,15 +370,16 @@ function Bar({
       onClick={onOpen}
       title={label}
       className={cx(
-        "absolute z-[2] flex h-[28px] items-center gap-1 overflow-hidden rounded-md border px-2 text-left text-[12px] shadow-sm transition hover:z-[7] hover:shadow-md",
+        "absolute z-[2] flex h-[28px] items-center gap-1 whitespace-nowrap rounded-md border px-2 text-left text-[12px] shadow-sm transition hover:z-[7] hover:shadow-md",
         stall.level !== "ok" && cx("border-2", s.bar),
         borrowed && "border-dashed",
         done && "opacity-55",
+        spill === "left" && "justify-end",
       )}
       style={{
         top,
         left: `${left * 100}%`,
-        width: `max(${(right - left) * 100}%, 26px)`,
+        width: `max(${(right - left) * 100}%, ${MIN_BAR_W}px)`,
         ...(stall.level === "ok" ? { background: `color-mix(in srgb, ${color} 12%, white)`, borderColor: `${color}66` } : {}),
         borderLeft: `4px solid ${color}`,
       }}
@@ -336,13 +387,13 @@ function Bar({
       {ini.start_date < rangeStart && <span aria-hidden>‹</span>}
       {stall.level !== "ok" && <span aria-hidden>{s.icon}</span>}
       {done && <span aria-hidden>✓</span>}
-      <span className="truncate font-bold">{ini.title}</span>
-      {collabs.length > 0 && (
+      <span className="shrink-0 font-bold">{ini.title}</span>
+      {collab && (
         <span className="shrink-0 rounded bg-surface/80 px-1 text-[10px] font-bold text-ink-muted">
-          ⇄ {borrowed ? cat?.short_name : collabs.join("・")}
+          {collab}
         </span>
       )}
-      {tasks.length > 0 && <span className="shrink-0 text-[10px] text-ink-muted">{doneTasks}/{tasks.length}</span>}
+      {tasks && <span className="shrink-0 text-[10px] text-ink-muted">{tasks}</span>}
       {stall.level !== "ok" && <span className="sr-only">{STALL_LABEL[stall.level]}</span>}
       {ini.end_date > rangeEnd && <span className="ml-auto" aria-hidden>›</span>}
     </button>

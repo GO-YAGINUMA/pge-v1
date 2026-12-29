@@ -2,6 +2,7 @@
 
 /** 画面で使い回す小さな部品 */
 import { useState, type ReactNode } from "react";
+import { textColor } from "@/lib/color";
 import { STALL_LABEL, type Stall, type StallLevel } from "@/lib/stagnation";
 import type { Category, PgeData, WorkStatus } from "@/lib/types";
 import { WORK_STATUSES, WORK_STATUS_LABEL } from "@/lib/types";
@@ -75,7 +76,7 @@ export function CategoryTag({ category, small }: { category: Category | undefine
   return (
     <span
       className={cx("inline-flex items-center rounded font-bold", small ? "px-1 py-0 text-[10px]" : "px-1.5 py-0.5 text-[11px]")}
-      style={{ color: category.color, background: `${category.color}18`, border: `1px solid ${category.color}40` }}
+      style={{ color: textColor(category.color), background: `${category.color}18`, border: `1px solid ${category.color}40` }}
     >
       {category.short_name}
     </span>

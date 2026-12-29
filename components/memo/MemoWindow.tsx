@@ -6,9 +6,12 @@
  *
  * 画面を止めない「浮かぶ窓」。題名の帯で動かし、辺と角で大きさを変える。後ろの画面はそのまま使える。
  * 閉じても・画面を移っても、書きかけのメモとプレビューは残る（メモと窓の形は lib/storage.ts で保存）。
+ * 「別窓で出す」で、ほかのタブやアプリの上にも出る小窓に移せる（usePipWindow.ts）。
  */
-import { Maximize2, Minus, WandSparkles, X } from "lucide-react";
+import { Maximize2, Minus, PictureInPicture2, SquareArrowDownRight, WandSparkles, X } from "lucide-react";
 import { useEffect, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { usePipWindow } from "@/components/memo/usePipWindow";
 import { useStore } from "@/components/store/DataStore";
 import { Button, cx } from "@/components/ui";
 import { applyMemoPlan, buildMemoContext, fixLane, parseMemoFallback, reconcilePlan, type MemoEngine, type MemoPlanItem } from "@/lib/memo";
@@ -50,11 +53,13 @@ function Field({ label, className, children }: { label: string; className?: stri
 export function MemoWindow({
   win,
   focusOnOpen,
+  pip,
   onChange,
 }: {
   win: MemoWindowState;
   /** ボタンで開いたときだけ入力欄にカーソルを置く（再読み込みで開き直したときは置かない） */
   focusOnOpen: boolean;
+  pip: ReturnType<typeof usePipWindow>;
   onChange: (patch: Partial<MemoWindowState>) => void;
 }) {
   const { data, today, update, notify } = useStore();
@@ -63,6 +68,8 @@ export function MemoWindow({
   const [engine, setEngine] = useState<MemoEngine | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 反映した結果。別窓では画面側のお知らせが見えないので、窓の中に出す */
+  const [result, setResult] = useState<string | null>(null);
   const [vp, setVp] = useState<Viewport>(viewport);
   /** 動かしている間だけの位置。離したら win.rect に保存する */
   const [live, setLive] = useState<WinRect | null>(null);
@@ -76,6 +83,7 @@ export function MemoWindow({
 
   const setMemo = (text: string) => {
     setMemoState(text);
+    setResult(null);
     saveMemo({ text });
   };
 
@@ -182,45 +190,21 @@ export function MemoWindow({
     setItems(null);
     setEngine(null);
     setWarning(null);
-    notify(`新規 ${preview.created}件・変更 ${preview.updated}件を反映しました${rest.length ? `（残り ${rest.length}行はメモに残しました）` : ""}`);
+    const text = `新規 ${preview.created}件・変更 ${preview.updated}件を反映しました${rest.length ? `（残り ${rest.length}行はメモに残しました）` : ""}`;
+    notify(text);
+    if (pip.pip) setResult(text);
   };
 
-  if (!win.open) return null;
+  const popOut = async () => {
+    if (!(await pip.open(rect.w, rect.h))) notify("別窓を開けませんでした。Chrome か Edge で、もう一度お試しください");
+  };
+
+  if (!win.open && !pip.pip) return null;
   const included = items?.filter((i) => i.include).length ?? 0;
 
-  return (
-    <section
-      role="dialog"
-      aria-label="メモから一括更新"
-      // たたんだときは、どこにあるか見失わないように黒い帯にする
-      className={cx("fixed z-50 flex flex-col rounded-xl border shadow-2xl", win.minimized ? "border-ink bg-ink" : "border-line bg-surface")}
-      style={{ left: rect.x, top: rect.y, width: rect.w, height: win.minimized ? BAR_H : rect.h }}
-      // メモの中で Esc（変換の取り消しなど）を押しても、後ろのドロワーが閉じないようにする
-      onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()}
-    >
-      <div
-        role="group"
-        tabIndex={0}
-        aria-label="メモの窓を動かす（矢印で移動、Shift＋矢印で大きさ）"
-        title="つかんで動かせます。ダブルクリックでたたみます"
-        className={cx("flex shrink-0 cursor-move touch-none select-none items-center gap-2 rounded-t-xl pl-3 pr-1.5", win.minimized ? "rounded-b-xl bg-ink text-white" : "border-b border-line bg-surface-sub")}
-        style={{ height: BAR_H - 2 }}
-        onKeyDown={onBarKey}
-        onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && onChange({ minimized: !win.minimized })}
-        {...grabProps(null)}
-      >
-        <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
-        <h2 className="truncate text-[13px] font-bold">メモから一括更新</h2>
-        <span className={cx("flex-1 truncate text-[11px]", win.minimized ? "text-white/75" : "text-ink-muted")}>{items ? "② 反映前の確認" : "① メモを書く"}</span>
-        <button type="button" onClick={() => onChange({ minimized: !win.minimized })} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label={win.minimized ? "元の大きさに戻す" : "たたむ"} title={win.minimized ? "元の大きさに戻す" : "たたむ"}>
-          {win.minimized ? <Maximize2 size={14} /> : <Minus size={14} />}
-        </button>
-        <button type="button" onClick={() => onChange({ open: false })} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label="閉じる" title="閉じる（書きかけのメモは残ります）">
-          <X size={14} />
-        </button>
-      </div>
-
-      {!win.minimized && !items && (
+  const content = (
+    <>
+      {!items && (
         <div className="flex min-h-0 flex-1 flex-col p-3">
           <textarea
             autoFocus={focusOnOpen}
@@ -235,7 +219,9 @@ export function MemoWindow({
             }}
           />
           <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2">
-            {memo ? (
+            {result ? (
+              <span role="status" className="text-[11px] font-bold text-health-green">{result}</span>
+            ) : memo ? (
               <span className="text-[11px] text-ink-muted">自動で保存しています</span>
             ) : (
               <Button size="sm" variant="plain" onClick={() => setMemo(EXAMPLE)}>
@@ -250,7 +236,7 @@ export function MemoWindow({
         </div>
       )}
 
-      {!win.minimized && items && (
+      {items && (
         <>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
@@ -362,6 +348,64 @@ export function MemoWindow({
           </div>
         </>
       )}
+    </>
+  );
+
+  if (pip.pip) {
+    return createPortal(
+      <section aria-label="メモから一括更新" className="flex h-screen flex-col bg-surface">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface-sub pl-3 pr-1.5">
+          <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
+          <span className="flex-1 truncate text-[11px] text-ink-muted">{items ? "② 反映前の確認" : "① メモを書く"}</span>
+          <Button size="sm" variant="plain" onClick={pip.close}>
+            <SquareArrowDownRight size={13} aria-hidden />
+            画面の中に戻す
+          </Button>
+        </div>
+        {content}
+      </section>,
+      pip.pip.document.body,
+    );
+  }
+
+  return (
+    <section
+      role="dialog"
+      aria-label="メモから一括更新"
+      // たたんだときは、どこにあるか見失わないように黒い帯にする
+      className={cx("fixed z-50 flex flex-col rounded-xl border shadow-2xl", win.minimized ? "border-ink bg-ink" : "border-line bg-surface")}
+      style={{ left: rect.x, top: rect.y, width: rect.w, height: win.minimized ? BAR_H : rect.h }}
+      // メモの中で Esc（変換の取り消しなど）を押しても、後ろのドロワーが閉じないようにする
+      onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()}
+    >
+      <div
+        role="group"
+        tabIndex={0}
+        aria-label="メモの窓を動かす（矢印で移動、Shift＋矢印で大きさ）"
+        title="つかんで動かせます。ダブルクリックでたたみます"
+        className={cx("flex shrink-0 cursor-move touch-none select-none items-center gap-2 rounded-t-xl pl-3 pr-1.5", win.minimized ? "rounded-b-xl bg-ink text-white" : "border-b border-line bg-surface-sub")}
+        style={{ height: BAR_H - 2 }}
+        onKeyDown={onBarKey}
+        onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && onChange({ minimized: !win.minimized })}
+        {...grabProps(null)}
+      >
+        <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
+        <h2 className="truncate text-[13px] font-bold">メモから一括更新</h2>
+        <span className={cx("flex-1 truncate text-[11px]", win.minimized ? "text-white/75" : "text-ink-muted")}>{items ? "② 反映前の確認" : "① メモを書く"}</span>
+        {pip.supported && (
+          <button type="button" onClick={popOut} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label="別窓で出す" title="別窓で出す（ほかのタブやアプリの上にも出ます）">
+            <PictureInPicture2 size={14} />
+          </button>
+        )}
+        <button type="button" onClick={() => onChange({ minimized: !win.minimized })} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label={win.minimized ? "元の大きさに戻す" : "たたむ"} title={win.minimized ? "元の大きさに戻す" : "たたむ"}>
+          {win.minimized ? <Maximize2 size={14} /> : <Minus size={14} />}
+        </button>
+        <button type="button" onClick={() => onChange({ open: false })} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label="閉じる" title="閉じる（書きかけのメモは残ります）">
+          <X size={14} />
+        </button>
+      </div>
+
+      {!win.minimized && content}
 
       {!win.minimized && EDGES.map(({ edge, className }) => <div key={edge} aria-hidden data-edge={edge} className={cx("absolute touch-none", className)} {...grabProps(edge)} />)}
     </section>

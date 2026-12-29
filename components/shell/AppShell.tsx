@@ -19,6 +19,7 @@ import {
 import { InitiativeDrawer } from "@/components/drawer/InitiativeDrawer";
 import { MilestoneDrawer } from "@/components/drawer/MilestoneDrawer";
 import { MemoWindow } from "@/components/memo/MemoWindow";
+import { usePipWindow } from "@/components/memo/usePipWindow";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
 import { cx } from "@/components/ui";
@@ -51,16 +52,21 @@ export function AppShell({ children }: { children: ReactNode }) {
     setMemoWin((cur) => ({ ...cur, ...patch }));
     saveMemo(patch);
   };
-  /** 閉じていれば開く・たたんでいれば戻す・開いていれば閉じる */
+  const pip = usePipWindow();
+  /** 別窓に出していれば画面の中に戻す・閉じていれば開く・たたんでいれば戻す・開いていれば閉じる */
   const toggleMemo = () => {
     setMemoFocus(true);
+    if (pip.pip) {
+      pip.close();
+      return;
+    }
     changeMemoWin(memoWin.open && !memoWin.minimized ? { open: false } : { open: true, minimized: false });
   };
   const allAlerts = countAlerts(data, "all", today);
 
   return (
     <div className="flex min-h-screen">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-surface md:flex">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-surface md:flex">
         <div className="border-b border-line px-5 py-4">
           <div className="text-lg font-bold tracking-wide">PGE</div>
           <div className="text-[11px] text-ink-muted">Project Growth Engine ・ Phase 0</div>
@@ -100,8 +106,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             {COMING_SOON.map((m) => {
               const Icon = m.icon;
               return (
-                <li key={m.label} className="flex cursor-not-allowed items-center gap-2 rounded-md px-3 py-2 text-[13px] text-ink-muted/60" title="これから追加する機能です">
-                  <Icon size={16} aria-hidden />
+                <li key={m.label} className="flex cursor-not-allowed items-center gap-2 whitespace-nowrap rounded-md py-2 pl-3 pr-1.5 text-[13px] text-ink-muted/60" title="これから追加する機能です">
+                  <Icon size={16} aria-hidden className="shrink-0" />
                   <span className="flex-1">{m.label}</span>
                   <span className="rounded border border-line px-1 text-[9px]">{m.phase}</span>
                 </li>
@@ -162,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {(drawer?.kind === "initiative" || drawer?.kind === "new_initiative") && <InitiativeDrawer target={drawer} />}
       {(drawer?.kind === "milestone" || drawer?.kind === "new_milestone") && <MilestoneDrawer target={drawer} />}
-      <MemoWindow win={memoWin} focusOnOpen={memoFocus} onChange={changeMemoWin} />
+      <MemoWindow win={memoWin} focusOnOpen={memoFocus} pip={pip} onChange={changeMemoWin} />
     </div>
   );
 }

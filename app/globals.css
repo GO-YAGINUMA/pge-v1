@@ -69,6 +69,12 @@ body {
   font-family: var(--font-sans);
 }
 
+/* 題名の改行：文節で折り、最後の1文字だけが次の行に残らないようにする */
+@utility wrap-title {
+  word-break: auto-phrase;
+  text-wrap: pretty;
+}
+
 /* フォーム部品の共通の見た目（components 層に置き、w-auto などのユーティリティで上書きできるようにする） */
 @layer components {
   .input {

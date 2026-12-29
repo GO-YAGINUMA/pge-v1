@@ -21,6 +21,7 @@ import {
   StatusSelect,
   cx,
 } from "@/components/ui";
+import { textColor } from "@/lib/color";
 import { addDays, fmtDate } from "@/lib/dates";
 import {
   addTask,
@@ -301,7 +302,7 @@ function CollaboratorPicker({ data, lead, value, onChange }: { data: PgeData; le
               aria-pressed={on}
               onClick={() => onChange(on ? value.filter((x) => x !== c.category_id) : [...value, c.category_id])}
               className={cx("rounded-full border px-3 py-1 text-[12px]", on ? "font-bold" : "border-line text-ink-muted")}
-              style={on ? { borderColor: c.color, color: c.color, background: `${c.color}14` } : undefined}
+              style={on ? { borderColor: c.color, color: textColor(c.color), background: `${c.color}14` } : undefined}
             >
               {on ? "✓ " : "＋ "}
               {c.name}

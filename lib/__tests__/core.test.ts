@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan } from "@/lib/memo";
+import { contrast, textColor } from "@/lib/color";
 import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative } from "@/lib/ops";
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { initiativeStall, stallOf } from "@/lib/stagnation";
 import { exportJson, parseImport } from "@/lib/storage";
-import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab } from "@/lib/view";
+import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab, placeBars } from "@/lib/view";
 import { BAR_H, MIN_W, clampRect, defaultRect, resizeRect } from "@/lib/window-rect";
 
 const NOW = "2026-12-29T10:00:00+09:00";
@@ -200,5 +201,19 @@ describe("メモの窓の位置と大きさ", () => {
     expect(resizeRect(r, "w", -50, 0, vp)).toEqual({ x: 150, y: 200, w: 450, h: 300 });
     expect(resizeRect(r, "w", 999, 0, vp)).toEqual({ x: 600 - MIN_W, y: 200, w: MIN_W, h: 300 });
     expect(resizeRect(r, "se", 9999, 9999, vp)).toEqual({ x: 200, y: 200, w: 800, h: 600 });
+  });
+});
+
+describe("カテゴリーの色とロードマップのバー", () => {
+  it("明るい色は文字だけ濃くし、もともと読める色は変えない", () => {
+    for (const c of ["#eaea3c", "#ffff00", "#f07a2a", "#ffffff"]) expect(contrast(textColor(c), "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(textColor("#1f1d1a")).toBe("#1f1d1a");
+  });
+  it("はみ出した名前と重なるバーは段をずらし、右端では左にはみ出させる", () => {
+    const [a, b, c] = buildSeed(NOW).initiatives;
+    const at = new Map([[a, { left: 0, right: 50 }], [b, { left: 100, right: 300 }], [c, { left: 900, right: 950 }]]);
+    const r = placeBars([a, b, c], (i) => at.get(i) ?? null, () => 150, 1000);
+    expect(r.map((x) => [x.track, x.spill])).toEqual([[0, "right"], [1, "right"], [0, "left"]]);
+    expect(placeBars([a], () => null, () => 10, 1000)).toEqual([]);
   });
 });
