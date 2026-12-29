@@ -12,6 +12,7 @@ import type {
   Milestone,
   PgeData,
   TaskId,
+  Todo,
   WorkStatus,
 } from "@/lib/types";
 
@@ -66,6 +67,7 @@ export function deleteInitiative(data: PgeData, id: InitiativeId): PgeData {
     ...data,
     initiatives: data.initiatives.filter((i) => i.initiative_id !== id),
     initiative_tasks: data.initiative_tasks.filter((t) => t.initiative_id !== id),
+    todos: data.todos.filter((x) => !x.task_id || data.initiative_tasks.find((t) => t.task_id === x.task_id)?.initiative_id !== id),
   };
 }
 
@@ -125,6 +127,7 @@ export function deleteTask(data: PgeData, taskId: TaskId, now: string): PgeData 
   return {
     ...data,
     initiative_tasks: data.initiative_tasks.filter((t) => t.task_id !== taskId),
+    todos: data.todos.filter((x) => x.task_id !== taskId),
     initiatives: touchInitiative(data, task.initiative_id, now),
   };
 }
@@ -173,6 +176,40 @@ export function updateMilestone(data: PgeData, id: string, patch: Partial<Milest
 
 export function deleteMilestone(data: PgeData, id: string): PgeData {
   return { ...data, milestones: data.milestones.filter((m) => m.milestone_id !== id) };
+}
+
+// ─── 今日（子タスクから選んだもの・書き足した用事） ─────────────────────────────
+
+export function addTodo(data: PgeData, item: { task_id: TaskId } | { title: string }, now: string, id = newId("todo")): PgeData {
+  const todo: Todo = {
+    todo_id: id,
+    member_id: data.me_member_id,
+    task_id: "task_id" in item ? item.task_id : null,
+    title: "title" in item ? item.title : "",
+    added_on: now.slice(0, 10),
+    done_on: null,
+    sort_order: nextOrder(data.todos),
+    created_at: now,
+    updated_at: now,
+  };
+  return { ...data, todos: [...data.todos, todo] };
+}
+
+/** チェックを付ける・外す。子タスクのほうは、元の子タスクを完了にする（戻すと進行中） */
+export function toggleTodo(data: PgeData, id: string, now: string): PgeData {
+  const todo = data.todos.find((t) => t.todo_id === id);
+  if (!todo) return data;
+  if (todo.task_id) return toggleTaskDone(data, todo.task_id, now);
+  return { ...data, todos: data.todos.map((t) => (t.todo_id === id ? { ...t, done_on: t.done_on ? null : now.slice(0, 10), updated_at: now } : t)) };
+}
+
+export function renameTodo(data: PgeData, id: string, title: string, now: string): PgeData {
+  return { ...data, todos: data.todos.map((t) => (t.todo_id === id ? { ...t, title, updated_at: now } : t)) };
+}
+
+/** 今日から外す。子タスクは元のプロジェクトに残る。用事は消える */
+export function removeTodo(data: PgeData, id: string): PgeData {
+  return { ...data, todos: data.todos.filter((t) => t.todo_id !== id) };
 }
 
 // ─── マスター（カテゴリー・レーン・メンバー） ─────────────────────────────
@@ -263,7 +300,8 @@ export function memberInUse(data: PgeData, id: string): string | null {
 
 export function deleteMember(data: PgeData, id: string): PgeData {
   if (memberInUse(data, id)) return data;
-  return { ...data, members: data.members.filter((m) => m.member_id !== id) };
+  // その人の「今日」も一緒に消す（保存先でも同じ）
+  return { ...data, members: data.members.filter((m) => m.member_id !== id), todos: data.todos.filter((t) => t.member_id !== id) };
 }
 
 /** 名前でメンバーを探し、いなければ足す（ドロワーのプルダウンの「＋ 新しい人」用） */

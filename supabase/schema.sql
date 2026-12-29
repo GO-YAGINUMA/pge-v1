@@ -84,6 +84,21 @@ alter table public.app_settings add column if not exists slowing_days integer no
 alter table public.app_settings add column if not exists stalled_days integer not null default 7 check (stalled_days between 2 and 90);
 alter table public.app_settings add column if not exists overdue_level text not null default 'stalled' check (overdue_level in ('stalled', 'slowing', 'none'));
 
+-- Vol.17 で足した表（「今日」に入れたもの。子タスクを選んだものと、その場で書き足した用事）。変更ログには残さない
+create table if not exists public.todos (
+  todo_id text primary key,
+  member_id text references public.members on delete cascade,
+  task_id text references public.initiative_tasks on delete cascade,
+  title text not null default '',
+  added_on date not null,
+  done_on date,
+  sort_order integer not null,
+  created_at timestamptz not null,
+  updated_at timestamptz not null
+);
+create index if not exists todos_member_id_idx on public.todos (member_id);
+create index if not exists todos_task_id_idx on public.todos (task_id);
+
 create index if not exists initiative_tasks_initiative_id_idx on public.initiative_tasks (initiative_id);
 
 -- 変更ログ（いつ・何を・どう変えたか）。下の trigger が自動で書く。画面からは読むだけ
@@ -117,6 +132,7 @@ language sql stable set search_path = '' as $$
     'initiatives', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.initiative_id), '[]') from public.initiatives t),
     'initiative_tasks', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.task_id), '[]') from public.initiative_tasks t),
     'milestones', (select coalesce(jsonb_agg(to_jsonb(t) order by t.date, t.milestone_id), '[]') from public.milestones t),
+    'todos', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.todo_id), '[]') from public.todos t),
     'me_member_id', (select me_member_id from public.app_settings where id = 1),
     'stall_rule', (select jsonb_build_object('slowing_days', slowing_days, 'stalled_days', stalled_days, 'overdue_level', overdue_level) from public.app_settings where id = 1),
     'saved_at', (select saved_at from public.app_settings where id = 1)
@@ -230,6 +246,7 @@ begin
         'initiative_tasks', jsonb_array_length(coalesce(u -> 'initiative_tasks', '[]')),
         'milestones', jsonb_array_length(coalesce(u -> 'milestones', '[]'))));
     perform set_config('pge.skip_log', 'on', true);
+    delete from public.todos where todo_id is not null;
     delete from public.initiative_tasks where task_id is not null;
     delete from public.milestones where milestone_id is not null;
     delete from public.initiatives where initiative_id is not null;
@@ -274,6 +291,15 @@ begin
       title = excluded.title, date = excluded.date, category_id = excluded.category_id, lane_id = excluded.lane_id,
       note = excluded.note, updated_at = excluded.updated_at;
 
+  -- ほかの PC で子タスクやメンバーが先に消えていたら、その分は入れない（ほかの変更の保存まで止めないため）
+  insert into public.todos
+    select t.* from jsonb_populate_recordset(null::public.todos, coalesce(u -> 'todos', '[]')) t
+    where (t.task_id is null or exists (select 1 from public.initiative_tasks x where x.task_id = t.task_id))
+      and (t.member_id is null or exists (select 1 from public.members m where m.member_id = t.member_id))
+    on conflict (todo_id) do update set
+      member_id = excluded.member_id, task_id = excluded.task_id, title = excluded.title, added_on = excluded.added_on,
+      done_on = excluded.done_on, sort_order = excluded.sort_order, updated_at = excluded.updated_at;
+
   if p_changes ? 'me_member_id' then
     update public.app_settings set me_member_id = p_changes ->> 'me_member_id' where id = 1;
   end if;
@@ -291,6 +317,7 @@ begin
     end if;
   end if;
 
+  delete from public.todos where todo_id in (select jsonb_array_elements_text(coalesce(d -> 'todos', '[]')));
   delete from public.initiative_tasks where task_id in (select jsonb_array_elements_text(coalesce(d -> 'initiative_tasks', '[]')));
   delete from public.milestones where milestone_id in (select jsonb_array_elements_text(coalesce(d -> 'milestones', '[]')));
   delete from public.initiatives where initiative_id in (select jsonb_array_elements_text(coalesce(d -> 'initiatives', '[]')));
@@ -308,7 +335,7 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['categories', 'lanes', 'members', 'initiatives', 'initiative_tasks', 'milestones', 'app_settings'] loop
+  foreach t in array array['categories', 'lanes', 'members', 'initiatives', 'initiative_tasks', 'milestones', 'todos', 'app_settings'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
     execute format('grant select, insert, update, delete on public.%I to service_role', t);
@@ -332,7 +359,7 @@ notify pgrst, 'reload schema';
 
 -- 新しい版が入ったかは、2つ目の列で確かめる
 select '準備ができました' as result,
-  (select count(*) from public.initiative_tasks) as "タスクの件数",
-  case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'initiative_tasks' and column_name = 'start_date')
-    then 'あり' else 'なし' end as "タスクの開始日の列",
-  (select format('鈍化 %s日・頓挫リスク %s日', slowing_days, stalled_days) from public.app_settings where id = 1) as "滞留の判定ルール";
+  case when public.pge_load() ? 'todos' then 'あり' else 'なし' end as "「今日」の保存先",
+  (select count(*) from public.todos) as "「今日」の件数",
+  (select count(*) from public.initiatives) as "プロジェクトの件数",
+  (select count(*) from public.initiative_tasks) as "タスクの件数";

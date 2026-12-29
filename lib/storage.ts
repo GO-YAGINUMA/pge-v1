@@ -105,7 +105,10 @@ export function parseImport(text: string): ImportResult {
   for (const m of data.milestones) {
     if (!catIds.has(m.category_id) || !isValidDate(m.date)) return { ok: false, error: `マイルストーン「${m.title}」の形が違います` };
   }
-  return { ok: true, data: { ...data, me_member_id: data.me_member_id ?? null, stall_rule: toStallRule(data.stall_rule) } };
+  // Vol.16 までの控えには「今日」がない
+  const taskIds = new Set(data.initiative_tasks.map((t) => t.task_id));
+  const todos = (isArr(data.todos) ? data.todos : []).filter((t) => isStr(t.todo_id) && isValidDate(t.added_on) && (!t.task_id || taskIds.has(t.task_id)));
+  return { ok: true, data: { ...data, todos, me_member_id: data.me_member_id ?? null, stall_rule: toStallRule(data.stall_rule) } };
 }
 
 // ─── メモの窓（書きかけのメモと、窓の位置・大きさ） ─────────────────────────────

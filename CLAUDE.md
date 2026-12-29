@@ -41,7 +41,7 @@
 | 21 | メモから読み取るもの | プロジェクト・マイルストーンに加えて、子タスクとボール保持者。今あるプロジェクトに子タスクを足すこともできる。登録のない人は足さずに未設定にして知らせる（Vol.15） |
 | 22 | 「NEW」の目印 | 新しく追加したプロジェクト・子タスク・マイルストーンに付ける（青の塗り）。追加から3営業日たったら消える。この機能を本番に入れた後に追加したものだけに付ける（Vol.16） |
 | 23 | 子タスクの入れ方 | 1件1行の表（名前・状態・担当・開始日・期限）。基本情報のすぐ下に置き、Enter で続けて追加、複数行の貼り付けは1行を1件にする。プロジェクトの追加画面でも入れられる（Vol.16） |
-| 24 | 「今日」の画面（ブランチ `vol16-today`。本番はこれから） | サイドメニューのいちばん上に置く専用の画面。子タスクから今日やるものを選び（期限が近い・期限超過・進行中を候補に出す）、子タスクにするほどでない用事はその場で書き足す。子タスクをここで完了にすると元の子タスクも完了になる。書き足した用事はロードマップ・カンバンに出さない。終わらなかったものは翌日に自動で持ち越し、営業日で「n日目」と出す（3日目から色を付ける）。使うのは当面八木沼さんだけだが、誰の分かは記録に持たせる。変更ログには残さない（Vol.16） |
+| 24 | 「今日」の画面 | サイドメニューのいちばん上に置く専用の画面。子タスクから今日やるものを選び（期限が近い・期限超過・進行中を候補に出す）、子タスクにするほどでない用事はその場で書き足す。子タスクをここで完了にすると元の子タスクも完了になる。書き足した用事はロードマップ・カンバンに出さない。終わらなかったものは翌日に自動で持ち越し、営業日で「n日目」と出す（3日目から色を付ける）。使うのは当面八木沼さんだけだが、誰の分かは記録に持たせる。変更ログには残さない（Vol.16。本番に入れたのは Vol.17） |
 
 実装で決めたこと（変えるときはユーザーに確認）：
 - 完了・保留は滞留を判定しない。親プロジェクトのアラートは、自分と配下の終わっていないタスクのいちばん悪いもの。
@@ -61,19 +61,20 @@
 - ロードマップの初期表示は 2027年1月〜6月。それより前の月に開いたときは今月から6か月。追加したプロジェクト・マイルストーンが表示の外なら、見えるところまで期間を動かす（`components/roadmap/reveal.ts`・`lib/dates.ts` の `startMonthToShow`）。「範囲外 n」を押しても動く。メモからの反映では動かさない（Vol.16）。
 - 子タスクの表は `components/drawer/TaskTable.tsx`（詳細と追加画面で共用。幅 960px のドロワー）。貼り付けの読み取りは `lib/memo.ts` の `parseTaskLines`。担当のはじめの値は親のボール保持者。追加画面では、書きかけの行も「追加する」で一緒に入れる（Vol.16）。
 - 「NEW」の判定は `lib/new-mark.ts` だけに置き、`created_at` から毎回決める（保存しない）。完了にしたものには出さない。子タスクの分は、リストと詳細だけに出す（ロードマップのバーとカンバンのカードには出さない）。「初期データに戻す」で入れ直したものにはすべて付く（Vol.16）。
+- 「今日」の計算は `lib/today.ts`、画面は `components/today/TodayView.tsx`、保存先は `todos` の表。子タスクやメンバーを消すと、その分の「今日」も消える。ほかの PC で先に消された子タスクの分は、保存のときに飛ばす（Vol.17）。
 - カテゴリーの色を文字に使うときは `lib/color.ts` の `textColor` を通す（明るい色でも読める濃さにする）。点・線・背景は選んだ色のまま。
 - 年が書いていない月は、今日より前の月なら翌年。
 
 ## 構成
 
-- データの形：`lib/types.ts`（`initiatives` / `initiative_tasks` / `milestones` / `categories` / `lanes` / `members`。Supabase の表と同じ名前）
+- データの形：`lib/types.ts`（`initiatives` / `initiative_tasks` / `milestones` / `todos` / `categories` / `lanes` / `members`。Supabase の表と同じ名前）
 - 初期データ：`lib/seed.ts`（2027年1〜5月。マイルストーン3・親プロジェクト8）
 - 保存の流れ：`components/store/DataStore.tsx` → `lib/sync.ts`（画面と保存先をそろえる）→ `lib/changes.ts`（変わった分だけ取り出す）→ `lib/storage.ts` → `app/api/data/route.ts` → `lib/supabase.ts` → Supabase の関数 `pge_load`・`pge_apply`（`supabase/schema.sql`）
 - 保存先が空のとき：`components/store/FirstRun.tsx`（控えの JSON・ブラウザのデータ・初期データから選ぶ）
 - 変更ログ：`supabase/schema.sql` の `pge_log_change`（trigger）・`pge_logs` → `app/api/logs/route.ts` → `lib/storage.ts` の `loadLogs` → `components/changes`。画面の言葉は `lib/change-log.ts`
 - 操作：`lib/ops.ts`、表示用の計算：`lib/view.ts`、滞留：`lib/stagnation.ts`
 - メモから一括更新：`lib/memo.ts`（簡易パース・LLM の答えの確かめ・反映）、`lib/llm.ts`（Claude か Gemini）、`app/api/memo-parse/route.ts`
-- 画面：`components/shell/AppShell.tsx`（サイドメニュー・カテゴリータブ・メモボタン）、`components/roadmap`・`components/pm`・`components/settings`・`components/drawer`・`components/memo`
+- 画面：`components/shell/AppShell.tsx`（サイドメニュー・カテゴリータブ・メモボタン）、`components/today`・`components/roadmap`・`components/pm`・`components/settings`・`components/drawer`・`components/memo`
 - URL：カテゴリーのタブは `?cat=<category_id>`、ドロワーは `?open=<id>`・`?new=project|milestone`
 - Next.js 16：`middleware` は `proxy.ts`。固有の注意は `AGENTS.md`
 

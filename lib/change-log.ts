@@ -62,6 +62,8 @@ const TABLE_LABEL: Record<TableName, string> = {
   initiatives: "プロジェクト",
   initiative_tasks: "タスク",
   milestones: "マイルストーン",
+  /** 「今日」の出し入れは細かいので、変更ログには残さない（trigger を付けない） */
+  todos: "今日",
   categories: "カテゴリー",
   lanes: "レーン",
   members: "メンバー",

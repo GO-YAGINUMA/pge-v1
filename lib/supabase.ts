@@ -66,6 +66,8 @@ const toJst = (s: string) => nowJst(new Date(s));
 
 export async function loadFromDb(): Promise<PgeData> {
   const d = (await rpc("pge_load", {})) as Omit<PgeData, "schema_version">;
+  // 「今日」の保存先がまだ無い版だと、書いても黙って捨てられる。読めない扱いにして気づけるようにする
+  if (!d.todos) throw new DbError("保存先の準備がまだです。Supabase の SQL Editor で supabase/schema.sql を実行してください", 503);
   const stamp = <T extends { created_at: string; updated_at: string }>(r: T): T => ({ ...r, created_at: toJst(r.created_at), updated_at: toJst(r.updated_at) });
   const cats = new Set(d.categories.map((c) => c.category_id));
   return {
@@ -76,6 +78,7 @@ export async function loadFromDb(): Promise<PgeData> {
     initiatives: d.initiatives.map((i) => ({ ...stamp(i), collaborator_category_ids: i.collaborator_category_ids.filter((c) => cats.has(c)) })),
     initiative_tasks: d.initiative_tasks.map(stamp),
     milestones: d.milestones.map(stamp),
+    todos: d.todos.map(stamp),
     me_member_id: d.me_member_id,
     stall_rule: toStallRule(d.stall_rule),
     saved_at: toJst(d.saved_at),

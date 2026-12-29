@@ -24,6 +24,10 @@ export const TABLES = {
     id: "milestone_id",
     columns: ["milestone_id", "title", "date", "category_id", "lane_id", "note", "created_at", "updated_at"],
   },
+  todos: {
+    id: "todo_id",
+    columns: ["todo_id", "member_id", "task_id", "title", "added_on", "done_on", "sort_order", "created_at", "updated_at"],
+  },
 } as const;
 
 export type TableName = keyof typeof TABLES;
