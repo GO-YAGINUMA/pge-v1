@@ -1,0 +1,368 @@
+"use client";
+
+/**
+ * ＋ メモから一括更新：雑な箇条書きを書く →「AIで整理する」→ 反映前プレビューで直す →「反映」。
+ * 誤爆を防ぐため、プレビューを見てからでないと反映しない。
+ *
+ * 画面を止めない「浮かぶ窓」。題名の帯で動かし、辺と角で大きさを変える。後ろの画面はそのまま使える。
+ * 閉じても・画面を移っても、書きかけのメモとプレビューは残る（メモと窓の形は lib/storage.ts で保存）。
+ */
+import { Maximize2, Minus, WandSparkles, X } from "lucide-react";
+import { useEffect, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useStore } from "@/components/store/DataStore";
+import { Button, cx } from "@/components/ui";
+import { applyMemoPlan, buildMemoContext, fixLane, parseMemoFallback, reconcilePlan, type MemoEngine, type MemoPlanItem } from "@/lib/memo";
+import { loadMemo, saveMemo, type MemoWindowState } from "@/lib/storage";
+import { lanesOf, sortedCategories } from "@/lib/view";
+import { BAR_H, clampRect, defaultRect, resizeRect, type ResizeEdge, type Viewport, type WinRect } from "@/lib/window-rect";
+
+const EXAMPLE = "・マエストロ 5月 展示会●●出展決定\n・マエストロ6月 大阪営業\n・経企 5月中旬〜下旬 福岡出張";
+
+const ENGINE_LABEL: Record<MemoEngine, string> = {
+  anthropic: "AI（Claude）で整理しました",
+  gemini: "AI（Gemini）で整理しました",
+  fallback: "簡易パースで整理しました（API キー未設定）",
+};
+
+/** つかめる辺と角。角は辺より手前に置く */
+const EDGES: { edge: ResizeEdge; className: string }[] = [
+  { edge: "n", className: "-top-1 left-3 right-3 h-2 cursor-ns-resize" },
+  { edge: "s", className: "-bottom-1 left-3 right-3 h-2 cursor-ns-resize" },
+  { edge: "w", className: "-left-1 top-3 bottom-3 w-2 cursor-ew-resize" },
+  { edge: "e", className: "-right-1 top-3 bottom-3 w-2 cursor-ew-resize" },
+  { edge: "nw", className: "-left-1 -top-1 h-4 w-4 cursor-nwse-resize" },
+  { edge: "se", className: "-bottom-1 -right-1 h-4 w-4 cursor-nwse-resize" },
+  { edge: "ne", className: "-right-1 -top-1 h-4 w-4 cursor-nesw-resize" },
+  { edge: "sw", className: "-bottom-1 -left-1 h-4 w-4 cursor-nesw-resize" },
+];
+
+const viewport = (): Viewport => ({ w: document.documentElement.clientWidth, h: window.innerHeight });
+
+function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <label className={cx("min-w-0", className)}>
+      <span className="mb-0.5 block text-[10px] text-ink-muted">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function MemoWindow({
+  win,
+  focusOnOpen,
+  onChange,
+}: {
+  win: MemoWindowState;
+  /** ボタンで開いたときだけ入力欄にカーソルを置く（再読み込みで開き直したときは置かない） */
+  focusOnOpen: boolean;
+  onChange: (patch: Partial<MemoWindowState>) => void;
+}) {
+  const { data, today, update, notify } = useStore();
+  const [memo, setMemoState] = useState(() => loadMemo().text);
+  const [rawItems, setItems] = useState<MemoPlanItem[] | null>(null);
+  const [engine, setEngine] = useState<MemoEngine | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [vp, setVp] = useState<Viewport>(viewport);
+  /** 動かしている間だけの位置。離したら win.rect に保存する */
+  const [live, setLive] = useState<WinRect | null>(null);
+  const [grab, setGrab] = useState<{ px: number; py: number; from: WinRect; edge: ResizeEdge | null } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setVp(viewport());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const setMemo = (text: string) => {
+    setMemoState(text);
+    saveMemo({ text });
+  };
+
+  // プレビュー中に他の画面で変わったデータに合わせる
+  const items = rawItems && reconcilePlan(rawItems, data);
+  const rect = live ?? clampRect(win.rect ?? defaultRect(vp), vp, win.minimized);
+
+  const startGrab = (e: PointerEvent<HTMLElement>, edge: ResizeEdge | null) => {
+    if (e.button !== 0 || (!edge && (e.target as HTMLElement).closest("button"))) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setGrab({ px: e.clientX, py: e.clientY, from: rect, edge });
+  };
+  const grabbedRect = (e: PointerEvent<HTMLElement>): WinRect | null => {
+    if (!grab) return null;
+    const dx = e.clientX - grab.px;
+    const dy = e.clientY - grab.py;
+    if (!dx && !dy) return null;
+    return grab.edge ? resizeRect(grab.from, grab.edge, dx, dy, vp) : clampRect({ ...grab.from, x: grab.from.x + dx, y: grab.from.y + dy }, vp, win.minimized);
+  };
+  const moveGrab = (e: PointerEvent<HTMLElement>) => {
+    const r = grabbedRect(e);
+    if (r) setLive(r);
+  };
+  const endGrab = (e: PointerEvent<HTMLElement>) => {
+    const r = grabbedRect(e);
+    if (r) onChange({ rect: r });
+    setGrab(null);
+    setLive(null);
+  };
+  const grabProps = (edge: ResizeEdge | null) => ({
+    onPointerDown: (e: PointerEvent<HTMLElement>) => startGrab(e, edge),
+    onPointerMove: moveGrab,
+    onPointerUp: endGrab,
+    onPointerCancel: () => {
+      setGrab(null);
+      setLive(null);
+    },
+  });
+
+  /** 題名の帯にいるとき：矢印で動かす、Shift＋矢印で大きさを変える */
+  const onBarKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const [dx, dy] = step;
+    if (e.shiftKey && win.minimized) return;
+    onChange({ rect: e.shiftKey ? resizeRect(rect, "se", dx, dy, vp) : clampRect({ ...rect, x: rect.x + dx, y: rect.y + dy }, vp, win.minimized) });
+  };
+
+  const organize = async () => {
+    if (!memo.trim()) return;
+    setBusy(true);
+    setWarning(null);
+    const context = buildMemoContext(data, today);
+    try {
+      const res = await fetch("/api/memo-parse", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ memo, context }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as { engine: MemoEngine; items: MemoPlanItem[]; warning?: string };
+      setItems(json.items);
+      setEngine(json.engine);
+      setWarning(json.warning ?? null);
+    } catch {
+      // サーバーにつながらないときも、手元の簡易パースで続けられるようにする
+      setItems(parseMemoFallback(memo, context));
+      setEngine("fallback");
+      setWarning("サーバーにつながらなかったので、手元の簡易パースで読みました");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const patch = (key: string, p: Partial<MemoPlanItem>) =>
+    setItems((cur) =>
+      (cur ?? []).map((it) => {
+        if (it.key !== key) return it;
+        let next = { ...it, ...p };
+        if (p.category_id) next = fixLane(next, data);
+        if (next.kind === "milestone") next.end_date = next.start_date;
+        if (p.action === "create") next.target_id = null;
+        if (p.kind && next.target_id) {
+          const stillOk = p.kind === "project" ? data.initiatives.some((i) => i.initiative_id === next.target_id) : data.milestones.some((m) => m.milestone_id === next.target_id);
+          if (!stillOk) {
+            next.target_id = null;
+            next.action = "create";
+          }
+        }
+        return next;
+      }),
+    );
+
+  const apply = () => {
+    if (!items) return;
+    // 件数はいまのデータで数えておく（反映そのものは update の中で行う）
+    const preview = applyMemoPlan(data, items, today);
+    update((d, now) => applyMemoPlan(d, reconcilePlan(items, d), now).data);
+    // 反映しなかった行はメモに残す。窓は開いたままにして、続けて書けるようにする
+    const rest = items.filter((i) => !i.include).map((i) => i.source_line);
+    setMemo(rest.join("\n"));
+    setItems(null);
+    setEngine(null);
+    setWarning(null);
+    notify(`新規 ${preview.created}件・変更 ${preview.updated}件を反映しました${rest.length ? `（残り ${rest.length}行はメモに残しました）` : ""}`);
+  };
+
+  if (!win.open) return null;
+  const included = items?.filter((i) => i.include).length ?? 0;
+
+  return (
+    <section
+      role="dialog"
+      aria-label="メモから一括更新"
+      className="fixed z-50 flex flex-col rounded-xl border border-line bg-surface shadow-2xl"
+      style={{ left: rect.x, top: rect.y, width: rect.w, height: win.minimized ? BAR_H : rect.h }}
+      // メモの中で Esc（変換の取り消しなど）を押しても、後ろのドロワーが閉じないようにする
+      onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()}
+    >
+      <div
+        role="group"
+        tabIndex={0}
+        aria-label="メモの窓を動かす（矢印で移動、Shift＋矢印で大きさ）"
+        title="つかんで動かせます。ダブルクリックでたたみます"
+        className={cx("flex shrink-0 cursor-move touch-none select-none items-center gap-2 rounded-t-xl bg-surface-sub pl-3 pr-1.5", win.minimized ? "rounded-b-xl" : "border-b border-line")}
+        style={{ height: BAR_H - 2 }}
+        onKeyDown={onBarKey}
+        onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && onChange({ minimized: !win.minimized })}
+        {...grabProps(null)}
+      >
+        <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
+        <h2 className="truncate text-[13px] font-bold">メモから一括更新</h2>
+        <span className="flex-1 truncate text-[11px] text-ink-muted">{items ? "② 反映前の確認" : "① メモを書く"}</span>
+        <button type="button" onClick={() => onChange({ minimized: !win.minimized })} className="rounded p-1.5 text-ink-muted hover:bg-line" aria-label={win.minimized ? "元の大きさに戻す" : "たたむ"} title={win.minimized ? "元の大きさに戻す" : "たたむ"}>
+          {win.minimized ? <Maximize2 size={14} /> : <Minus size={14} />}
+        </button>
+        <button type="button" onClick={() => onChange({ open: false })} className="rounded p-1.5 text-ink-muted hover:bg-line" aria-label="閉じる" title="閉じる（書きかけのメモは残ります）">
+          <X size={14} />
+        </button>
+      </div>
+
+      {!win.minimized && !items && (
+        <div className="flex min-h-0 flex-1 flex-col p-3">
+          <textarea
+            autoFocus={focusOnOpen}
+            aria-label="メモ"
+            className="input min-h-0 flex-1 resize-none font-mono text-[13px]"
+            placeholder={`1行に1件。表記ゆれはそのままで大丈夫です\n\n${EXAMPLE}`}
+            value={memo}
+            readOnly={busy}
+            onChange={(e) => setMemo(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) void organize();
+            }}
+          />
+          <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2">
+            {memo ? (
+              <span className="text-[11px] text-ink-muted">自動で保存しています</span>
+            ) : (
+              <Button size="sm" variant="plain" onClick={() => setMemo(EXAMPLE)}>
+                例を入れる
+              </Button>
+            )}
+            <Button variant="primary" className="ml-auto" onClick={organize} disabled={!memo.trim() || busy} title="⌘/Ctrl + Enter でも整理できます">
+              <WandSparkles size={14} />
+              {busy ? "整理しています…" : "AIで整理する"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!win.minimized && items && (
+        <>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
+              {engine && <span className="rounded bg-surface-sub px-2 py-0.5 font-bold">{ENGINE_LABEL[engine]}</span>}
+              {warning && <span className="font-bold text-health-yellow">{warning}</span>}
+            </div>
+            <ul className="space-y-2">
+              {items.map((it) => {
+                const targets =
+                  it.kind === "project"
+                    ? data.initiatives.map((i) => ({ id: i.initiative_id, title: i.title }))
+                    : data.milestones.map((m) => ({ id: m.milestone_id, title: m.title }));
+                return (
+                  <li key={it.key} className={cx("rounded-md border border-line p-2.5", !it.include && "opacity-45")}>
+                    <label className="mb-2 flex items-start gap-2 text-[12px]">
+                      <input type="checkbox" className="mt-0.5" checked={it.include} onChange={(e) => patch(it.key, { include: e.target.checked })} />
+                      <span className="min-w-0 break-words text-ink-muted">
+                        {it.source_line}
+                        {it.note && <span className="ml-2 font-bold text-health-yellow">※ {it.note}</span>}
+                      </span>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Field label="名前" className="grow-[3] basis-56">
+                        <input
+                          className="input input-sm"
+                          value={it.title}
+                          disabled={it.action === "update"}
+                          title={it.action === "update" ? "既存の変更では名前は変えません（日付・カテゴリー・レーンを変えます）" : undefined}
+                          onChange={(e) => patch(it.key, { title: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="区分" className="grow basis-32">
+                        <select
+                          className={cx("input input-sm font-bold", it.action === "create" ? "text-health-green" : "text-[#2c5ea8]")}
+                          value={it.action === "update" && it.target_id ? `update:${it.target_id}` : "create"}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v === "create") patch(it.key, { action: "create", target_id: null });
+                            else patch(it.key, { action: "update", target_id: v.slice(7) });
+                          }}
+                        >
+                          <option value="create">新規追加</option>
+                          {targets.map((t) => (
+                            <option key={t.id} value={`update:${t.id}`}>
+                              既存変更：{t.title}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="種別" className="grow basis-32">
+                        <select className="input input-sm" value={it.kind} onChange={(e) => patch(it.key, { kind: e.target.value as MemoPlanItem["kind"] })}>
+                          <option value="project">プロジェクト</option>
+                          <option value="milestone">◆ マイルストーン</option>
+                        </select>
+                      </Field>
+                      <Field label="カテゴリー" className="grow basis-32">
+                        <select className="input input-sm" value={it.category_id} onChange={(e) => patch(it.key, { category_id: e.target.value })}>
+                          {sortedCategories(data).map((c) => (
+                            <option key={c.category_id} value={c.category_id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      {it.kind === "project" && (
+                        <Field label="レーン" className="grow basis-32">
+                          <select className="input input-sm" value={it.lane_id} onChange={(e) => patch(it.key, { lane_id: e.target.value })}>
+                            {lanesOf(data, it.category_id).map((l) => (
+                              <option key={l.lane_id} value={l.lane_id}>
+                                {l.name}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                      )}
+                      <Field label={it.kind === "milestone" ? "日付" : "開始日"} className="grow basis-32">
+                        <input type="date" className="input input-sm" value={it.start_date} onChange={(e) => e.target.value && patch(it.key, { start_date: e.target.value })} />
+                      </Field>
+                      {it.kind === "project" && (
+                        <Field label="終了日" className="grow basis-32">
+                          <input
+                            type="date"
+                            className="input input-sm"
+                            value={it.end_date}
+                            min={it.start_date}
+                            onChange={(e) => e.target.value && patch(it.key, { end_date: e.target.value })}
+                          />
+                        </Field>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 border-t border-line p-3">
+            <Button
+              onClick={() => {
+                setItems(null);
+                setEngine(null);
+                setWarning(null);
+              }}
+            >
+              ← メモに戻る
+            </Button>
+            <Button variant="primary" className="ml-auto" onClick={apply} disabled={included === 0}>
+              {included === items.length ? "すべて反映" : "選んだものを反映"}（{included}件）
+            </Button>
+          </div>
+        </>
+      )}
+
+      {!win.minimized && EDGES.map(({ edge, className }) => <div key={edge} aria-hidden data-edge={edge} className={cx("absolute touch-none", className)} {...grabProps(edge)} />)}
+    </section>
+  );
+}

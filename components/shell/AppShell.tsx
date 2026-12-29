@@ -2,7 +2,7 @@
 
 /**
  * 共通の枠：左にサイドメニュー（Phase 0 の3つ＋Coming Soon）、上にカテゴリーのタブと「＋ メモから一括更新」。
- * ドロワーとメモのモーダルもここに置き、どの画面からでも開けるようにする。
+ * ドロワーとメモの窓もここに置き、どの画面からでも開けるようにする。
  */
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
@@ -18,10 +18,11 @@ import {
 } from "lucide-react";
 import { InitiativeDrawer } from "@/components/drawer/InitiativeDrawer";
 import { MilestoneDrawer } from "@/components/drawer/MilestoneDrawer";
-import { MemoModal } from "@/components/memo/MemoModal";
+import { MemoWindow } from "@/components/memo/MemoWindow";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
 import { cx } from "@/components/ui";
+import { loadMemo, saveMemo, type MemoWindowState } from "@/lib/storage";
 import { ALL_TAB_LABEL, countAlerts, sortedCategories } from "@/lib/view";
 
 const MENU = [
@@ -41,7 +42,20 @@ const COMING_SOON = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { data, today, saveError } = useStore();
   const { tab, setTab, hrefFor, drawer, pathname } = useNav();
-  const [memoOpen, setMemoOpen] = useState(false);
+  const [memoWin, setMemoWin] = useState<MemoWindowState>(() => {
+    const { open, minimized, rect } = loadMemo();
+    return { open, minimized, rect };
+  });
+  const [memoFocus, setMemoFocus] = useState(false);
+  const changeMemoWin = (patch: Partial<MemoWindowState>) => {
+    setMemoWin((cur) => ({ ...cur, ...patch }));
+    saveMemo(patch);
+  };
+  /** 閉じていれば開く・たたんでいれば戻す・開いていれば閉じる */
+  const toggleMemo = () => {
+    setMemoFocus(true);
+    changeMemoWin(memoWin.open && !memoWin.minimized ? { open: false } : { open: true, minimized: false });
+  };
   const allAlerts = countAlerts(data, "all", today);
 
   return (
@@ -135,7 +149,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <button
               type="button"
-              onClick={() => setMemoOpen(true)}
+              onClick={toggleMemo}
+              aria-expanded={memoWin.open && !memoWin.minimized}
               className="mb-2 inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-[13px] font-bold text-white shadow-sm hover:bg-accent-strong"
             >
               <NotebookPen size={15} aria-hidden />＋ メモから一括更新
@@ -147,7 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {(drawer?.kind === "initiative" || drawer?.kind === "new_initiative") && <InitiativeDrawer target={drawer} />}
       {(drawer?.kind === "milestone" || drawer?.kind === "new_milestone") && <MilestoneDrawer target={drawer} />}
-      {memoOpen && <MemoModal onClose={() => setMemoOpen(false)} />}
+      <MemoWindow win={memoWin} focusOnOpen={memoFocus} onChange={changeMemoWin} />
     </div>
   );
 }

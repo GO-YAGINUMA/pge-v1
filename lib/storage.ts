@@ -5,6 +5,7 @@
 import { isValidDate, nowJst } from "@/lib/dates";
 import { buildSeed } from "@/lib/seed";
 import { SCHEMA_VERSION, WORK_STATUSES, type PgeData } from "@/lib/types";
+import type { WinRect } from "@/lib/window-rect";
 
 export const STORAGE_KEY = "pge-app:data:v1";
 
@@ -81,4 +82,40 @@ export function parseImport(text: string): ImportResult {
     if (!catIds.has(m.category_id) || !isValidDate(m.date)) return { ok: false, error: `マイルストーン「${m.title}」の形が違います` };
   }
   return { ok: true, data: { ...data, me_member_id: data.me_member_id ?? null } };
+}
+
+// ─── メモの窓（書きかけのメモと、窓の位置・大きさ） ─────────────────────────────
+// 使う人ごとの画面の状態なので、JSON の書き出し・取り込みには入れない
+
+export const MEMO_STORAGE_KEY = "pge-app:memo:v1";
+
+export interface MemoWindowState {
+  open: boolean;
+  minimized: boolean;
+  /** null は初めて（右下に出す） */
+  rect: WinRect | null;
+}
+interface MemoSaved extends MemoWindowState {
+  text: string;
+}
+
+export function loadMemo(): MemoSaved {
+  const empty: MemoSaved = { open: false, minimized: false, rect: null, text: "" };
+  try {
+    const o = JSON.parse(window.localStorage.getItem(MEMO_STORAGE_KEY) ?? "null") as Partial<MemoSaved> | null;
+    if (!o || typeof o !== "object") return empty;
+    const r = o.rect;
+    const rectOk = !!r && [r.x, r.y, r.w, r.h].every((n) => Number.isFinite(n));
+    return { open: o.open === true, minimized: o.minimized === true, rect: rectOk ? r : null, text: isStr(o.text) ? o.text : "" };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveMemo(patch: Partial<MemoSaved>): void {
+  try {
+    window.localStorage.setItem(MEMO_STORAGE_KEY, JSON.stringify({ ...loadMemo(), ...patch }));
+  } catch {
+    // 保存できなくても、開いている間は使える
+  }
 }

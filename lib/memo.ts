@@ -407,6 +407,28 @@ export function fixLane(item: MemoPlanItem, data: PgeData): MemoPlanItem {
   return { ...item, lane_id: lanes[0]?.lane_id ?? "" };
 }
 
+/**
+ * プレビューを開いたまま他の画面でデータを変えられるので、いまのデータに合わせ直す。
+ * 変更先が消えていたら新規に、カテゴリー・レーンが消えていたら今あるものにする。
+ */
+export function reconcilePlan(items: readonly MemoPlanItem[], data: PgeData): MemoPlanItem[] {
+  return items.map((raw) => {
+    let it = raw;
+    if (!data.categories.some((c) => c.category_id === it.category_id)) {
+      it = { ...it, category_id: sortedCategories(data)[0]?.category_id ?? "" };
+    }
+    it = fixLane(it, data);
+    if (it.action === "update") {
+      const alive =
+        it.kind === "project"
+          ? data.initiatives.some((i) => i.initiative_id === it.target_id)
+          : data.milestones.some((m) => m.milestone_id === it.target_id);
+      if (!alive) it = { ...it, action: "create", target_id: null, note: [it.note, "変更先が消えたので新規にしました"].filter(Boolean).join("／") };
+    }
+    return it;
+  });
+}
+
 export interface ApplyResult {
   data: PgeData;
   created: number;

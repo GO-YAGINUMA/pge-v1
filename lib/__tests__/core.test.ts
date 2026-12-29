@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, sanitizePlan } from "@/lib/memo";
+import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan } from "@/lib/memo";
 import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative } from "@/lib/ops";
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { initiativeStall, stallOf } from "@/lib/stagnation";
 import { exportJson, parseImport } from "@/lib/storage";
 import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab } from "@/lib/view";
+import { BAR_H, MIN_W, clampRect, defaultRect, resizeRect } from "@/lib/window-rect";
 
 const NOW = "2026-12-29T10:00:00+09:00";
 const TODAY = "2026-12-29";
@@ -142,6 +143,19 @@ describe("メモの簡易パース", () => {
     expect(r.data.milestones).toHaveLength(4);
     expect(r.data.initiatives).toHaveLength(10);
   });
+  it("プレビュー中に変更先やカテゴリーが消えても、いまのデータに合わせ直す", () => {
+    const base = { ...parseMemoFallback("・マエストロ 5月 展示会", ctx)[0], kind: "project" as const };
+    const [gone, noCat] = reconcilePlan(
+      [
+        { ...base, action: "update", target_id: "消えた案件" },
+        { ...base, action: "create", target_id: null, category_id: "消えたカテゴリー", lane_id: "x" },
+      ],
+      data,
+    );
+    expect(gone).toMatchObject({ action: "create", target_id: null });
+    expect(gone.note).toContain("変更先が消えた");
+    expect(noCat).toMatchObject({ category_id: CATEGORY.maestro, lane_id: LANE.maestroDev });
+  });
   it("LLM の答えの知らない ID・壊れた日付を直す", () => {
     const fixed = sanitizePlan(
       { items: [{ action: "update", target_id: "nope", kind: "project", title: "a", category_id: "zzz", lane_id: "zzz", start_date: "2027-13-01", end_date: "2027-02-01" }] },
@@ -171,5 +185,20 @@ describe("JSON の書き出し・取り込み", () => {
   it("PII らしい項目を持たない", () => {
     const text = exportJson(buildSeed(NOW));
     expect(text).not.toMatch(/email|phone|電話|@/i);
+  });
+});
+
+describe("メモの窓の位置と大きさ", () => {
+  const vp = { w: 1000, h: 800 };
+  it("初めは右下、はみ出したら画面の中に戻す", () => {
+    expect(defaultRect(vp)).toEqual({ x: 540, y: 360, w: 440, h: 420 });
+    expect(clampRect({ x: 900, y: -50, w: 400, h: 2000 }, vp)).toEqual({ x: 600, y: 0, w: 400, h: 800 });
+    expect(clampRect({ x: 0, y: 790, w: 400, h: 400 }, vp, true).y).toBe(800 - BAR_H);
+  });
+  it("左の辺を引いても右の辺は動かず、小さくなりすぎない", () => {
+    const r = { x: 200, y: 200, w: 400, h: 300 };
+    expect(resizeRect(r, "w", -50, 0, vp)).toEqual({ x: 150, y: 200, w: 450, h: 300 });
+    expect(resizeRect(r, "w", 999, 0, vp)).toEqual({ x: 600 - MIN_W, y: 200, w: MIN_W, h: 300 });
+    expect(resizeRect(r, "se", 9999, 9999, vp)).toEqual({ x: 200, y: 200, w: 800, h: 600 });
   });
 });
