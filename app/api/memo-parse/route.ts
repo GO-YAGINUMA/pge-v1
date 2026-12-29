@@ -4,7 +4,8 @@
  * データはブラウザにあるので、照合に使う既存データ（context）も画面から送ってもらう。保存はしない。
  */
 import { parseMemoFallback, sanitizePlan, sanitizeSkipped, type MemoContext, type MemoEngine, type MemoPlanItem, type MemoSkipped } from "@/lib/memo";
-import { availableProvider, buildPrompt, callLlm } from "@/lib/llm";
+import { availableProvider, callLlm } from "@/lib/llm";
+import { buildPrompt } from "@/lib/memo-prompt";
 
 /** AI の返事を待てる長さ（秒） */
 export const maxDuration = 60;

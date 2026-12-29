@@ -8,8 +8,8 @@
  * 閉じても・画面を移っても、書きかけのメモとプレビューは残る（メモと窓の形は lib/storage.ts で保存）。
  * 「別窓で出す」で、ほかのタブやアプリの上にも出る小窓に移せる（usePipWindow.ts）。
  */
-import { Maximize2, Minus, PictureInPicture2, SquareArrowDownRight, WandSparkles, X } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { ClipboardCopy, ExternalLink, Maximize2, Minus, PictureInPicture2, SquareArrowDownRight, WandSparkles, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { usePipWindow } from "@/components/memo/usePipWindow";
 import { useStore } from "@/components/store/DataStore";
@@ -21,11 +21,14 @@ import {
   fixLane,
   parseMemoFallback,
   reconcilePlan,
+  sanitizePlan,
+  sanitizeSkipped,
   type MemoEngine,
   type MemoPlanItem,
   type MemoSkipped,
   type MemoTaskPlan,
 } from "@/lib/memo";
+import { buildPrompt, readPastedAnswer } from "@/lib/memo-prompt";
 import { loadMemo, saveMemo, type MemoWindowState } from "@/lib/storage";
 import type { PgeData } from "@/lib/types";
 import { lanesOf, sortedCategories } from "@/lib/view";
@@ -36,6 +39,7 @@ const EXAMPLE = "来月MAeSTROのデモ動画を作りたい。構成案は1/15�
 const ENGINE_LABEL: Record<MemoEngine, string> = {
   anthropic: "AI（Claude）で整理しました",
   gemini: "AI（Gemini）で整理しました",
+  chat: "Gemini の答えを読み込みました",
   fallback: "AI を使わない簡単な読み取りです",
 };
 
@@ -62,6 +66,16 @@ function Field({ label, className, children }: { label: string; className?: stri
   );
 }
 
+/** 別窓でも使えるように、押したボタンのある窓でコピーする */
+async function copyText(win: Window, text: string): Promise<boolean> {
+  try {
+    await win.navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function HolderSelect({ data, value, empty, onChange }: { data: PgeData; value: string | null; empty: string; onChange: (id: string | null) => void }) {
   return (
     <select className="input input-sm" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
@@ -72,6 +86,18 @@ function HolderSelect({ data, value, empty, onChange }: { data: PgeData; value: 
         </option>
       ))}
     </select>
+  );
+}
+
+function CopyButton({ label, primary, disabled, onCopy }: { label: string; primary?: boolean; disabled?: boolean; onCopy: (win: Window) => void }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  return (
+    <span ref={ref}>
+      <Button variant={primary ? "primary" : "ghost"} disabled={disabled} onClick={() => onCopy(ref.current?.ownerDocument.defaultView ?? window)}>
+        <ClipboardCopy size={14} aria-hidden />
+        {label}
+      </Button>
+    </span>
   );
 }
 
@@ -94,6 +120,10 @@ export function MemoWindow({
   const [skipped, setSkipped] = useState<MemoSkipped[]>([]);
   /** AI の鍵が入っているか。分からないうちは null */
   const [aiReady, setAiReady] = useState<boolean | null>(null);
+  /** Gemini の答えを貼る段階か（鍵を使わないときの流れ：書く → 依頼文をコピー → 答えを貼る → 確認） */
+  const [pasting, setPasting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [answer, setAnswer] = useState("");
   const [warning, setWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** 反映した結果。別窓では画面側のお知らせが見えないので、窓の中に出す */
@@ -204,6 +234,36 @@ export function MemoWindow({
     }
   };
 
+  const copyPrompt = async (win: Window) => {
+    const ok = await copyText(win, buildPrompt(memo, buildMemoContext(data, today), true));
+    setCopied(ok);
+    setWarning(ok ? null : "コピーできませんでした。もう一度「依頼文をコピー」を押してください");
+    setPasting(true);
+  };
+
+  const readAnswer = async (text: string) => {
+    setAnswer(text);
+    const r = readPastedAnswer(text);
+    if (!r.ok) {
+      setWarning(r.error);
+      return;
+    }
+    setBusy(true);
+    // Gemini を使っている間に、ほかの PC で変わっていることがある
+    const context = buildMemoContext((await refresh()) ?? data, today);
+    const plan = sanitizePlan(r.answer, context);
+    const skip = sanitizeSkipped(r.answer);
+    setBusy(false);
+    if (plan.length === 0 && skip.length === 0) {
+      setWarning("答えに1件も入っていません。メモの内容を確かめてください");
+      return;
+    }
+    setItems(plan);
+    setSkipped(skip);
+    setEngine("chat");
+    setWarning(null);
+  };
+
   const patch = (key: string, p: Partial<MemoPlanItem>) =>
     setItems((cur) =>
       (cur ?? []).map((it) => {
@@ -240,6 +300,8 @@ export function MemoWindow({
     setItems(null);
     setEngine(null);
     setWarning(null);
+    setPasting(false);
+    setAnswer("");
     const text = `新規 ${preview.created}件・変更 ${preview.updated}件${preview.tasks ? `・子タスク ${preview.tasks}件` : ""}を反映しました${rest.length ? `（残り ${rest.length}件はメモに残しました）` : ""}`;
     notify(text);
     if (pip.pip) setResult(text);
@@ -252,25 +314,74 @@ export function MemoWindow({
   if (!visible) return null;
   const included = items?.filter((i) => i.include).length ?? 0;
 
+  const step = items ? `${engine === "chat" ? "③" : "②"} 反映前の確認` : pasting ? "② Gemini の答えを貼る" : "① メモを書く";
+
   const content = (
     <>
-      {!items && (
+      {!items && pasting && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+          <ol className="shrink-0 list-decimal space-y-1 pl-5 text-[12px]">
+            <li>
+              {copied ? <b className="text-health-green">依頼文をコピーしました。</b> : null}
+              <a href="https://gemini.google.com/app" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-bold text-[#2c5ea8] underline">
+                Gemini を開く
+                <ExternalLink size={12} aria-hidden />
+              </a>
+              （<b>会社のアカウント</b>で）
+            </li>
+            <li>依頼文を貼って送る</li>
+            <li>返ってきた答えをコピーして、下に貼る</li>
+          </ol>
+          <textarea
+            autoFocus
+            aria-label="Gemini の答え"
+            className="input min-h-16 flex-1 resize-none font-mono text-[12px]"
+            placeholder="ここに貼ると、そのまま確認画面に進みます"
+            value={answer}
+            readOnly={busy}
+            onChange={(e) => setAnswer(e.target.value)}
+            onPaste={(e) => {
+              e.preventDefault();
+              void readAnswer(e.clipboardData.getData("text"));
+            }}
+          />
+          {warning && <p role="alert" className="shrink-0 text-[11px] font-bold text-health-red">{warning}</p>}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              onClick={() => {
+                setPasting(false);
+                setWarning(null);
+              }}
+            >
+              ← メモに戻る
+            </Button>
+            <CopyButton label="もう一度コピー" onCopy={copyPrompt} />
+            <Button variant="primary" className="ml-auto" disabled={!answer.trim() || busy} onClick={() => void readAnswer(answer)}>
+              確認に進む
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!items && !pasting && (
         <div className="flex min-h-0 flex-1 flex-col p-3">
           <textarea
             autoFocus={focusOnOpen}
             aria-label="メモ"
             className="input min-h-0 flex-1 resize-none font-mono text-[13px]"
-            placeholder={`${aiReady === false ? "1行に1件ずつ書いてください" : "話し言葉の文章でも、箇条書きでも大丈夫です"}\n\n${EXAMPLE}`}
+            placeholder={`話し言葉の文章でも、箇条書きでも大丈夫です\n\n${EXAMPLE}`}
             value={memo}
             readOnly={busy}
             onChange={(e) => setMemo(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) void organize();
+              if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || busy || !memo.trim()) return;
+              if (aiReady) void organize();
+              else void copyPrompt(e.currentTarget.ownerDocument.defaultView ?? window);
             }}
           />
           {aiReady === false && (
-            <p className="mt-2 shrink-0 rounded bg-health-yellow-bg px-2 py-1 text-[11px]">
-              <b>AI はまだ使えません（鍵が未登録）。</b>1行を1件として読み、文章はほぼそのまま名前になります。
+            <p className="mt-2 shrink-0 text-[11px] text-ink-muted">
+              文章は Gemini に整理してもらいます（コピーして貼るだけ）。1行に1件の短い箇条書きなら「AI を使わずに読む」でも大丈夫です。
             </p>
           )}
           <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2">
@@ -283,10 +394,19 @@ export function MemoWindow({
                 例を入れる
               </Button>
             )}
-            <Button variant="primary" className="ml-auto" onClick={organize} disabled={!memo.trim() || busy} title="⌘/Ctrl + Enter でも整理できます">
-              <WandSparkles size={14} />
-              {busy ? "整理しています…" : aiReady === false ? "整理する" : "AIで整理する"}
-            </Button>
+            {aiReady ? (
+              <Button variant="primary" className="ml-auto" onClick={organize} disabled={!memo.trim() || busy} title="⌘/Ctrl + Enter でも整理できます">
+                <WandSparkles size={14} />
+                {busy ? "整理しています…" : "AIで整理する"}
+              </Button>
+            ) : (
+              <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                <Button onClick={organize} disabled={!memo.trim() || busy}>
+                  {busy ? "読んでいます…" : "AI を使わずに読む"}
+                </Button>
+                <CopyButton primary label="Gemini への依頼文をコピー" disabled={!memo.trim() || busy} onCopy={copyPrompt} />
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -464,7 +584,7 @@ export function MemoWindow({
       <section aria-label="メモから一括更新" className="flex h-screen flex-col bg-surface">
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface-sub pl-3 pr-1.5">
           <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
-          <span className="flex-1 truncate text-[11px] text-ink-muted">{items ? "② 反映前の確認" : "① メモを書く"}</span>
+          <span className="flex-1 truncate text-[11px] text-ink-muted">{step}</span>
           <Button size="sm" variant="plain" onClick={pip.close}>
             <SquareArrowDownRight size={13} aria-hidden />
             画面の中に戻す
@@ -499,7 +619,7 @@ export function MemoWindow({
       >
         <WandSparkles size={15} className="shrink-0 text-accent" aria-hidden />
         <h2 className="truncate text-[13px] font-bold">メモから一括更新</h2>
-        <span className={cx("flex-1 truncate text-[11px]", win.minimized ? "text-white/75" : "text-ink-muted")}>{items ? "② 反映前の確認" : "① メモを書く"}</span>
+        <span className={cx("flex-1 truncate text-[11px]", win.minimized ? "text-white/75" : "text-ink-muted")}>{step}</span>
         {pip.supported && (
           <button type="button" onClick={popOut} className={cx("rounded p-1.5", win.minimized ? "text-white hover:bg-white/20" : "text-ink-muted hover:bg-line")} aria-label="別窓で出す" title="別窓で出す（ほかのタブやアプリの上にも出ます）">
             <PictureInPicture2 size={14} />

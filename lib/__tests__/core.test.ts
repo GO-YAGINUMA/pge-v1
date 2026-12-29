@@ -6,7 +6,8 @@ import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitia
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { DEFAULT_STALL_RULE, initiativeStall, stallOf, stallRuleError, toStallRule } from "@/lib/stagnation";
 import { exportJson, parseImport } from "@/lib/storage";
-import { PLAN_SCHEMA, buildPrompt, readClaudeAnswer } from "@/lib/llm";
+import { PLAN_SCHEMA, readClaudeAnswer } from "@/lib/llm";
+import { buildPrompt, readPastedAnswer } from "@/lib/memo-prompt";
 import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab, placeBars } from "@/lib/view";
 import { BAR_H, MIN_W, clampRect, defaultRect, resizeRect } from "@/lib/window-rect";
 
@@ -352,5 +353,25 @@ describe("AI の答えを確かめる（子タスク・ボール保持者）", (
     };
     walk(PLAN_SCHEMA);
     expect(buildPrompt("メモ", ctx)).toContain("2026-12-29（火曜日");
+  });
+});
+
+describe("チャット（Gemini）の答えを貼る", () => {
+  const ctx = buildMemoContext(buildSeed(NOW), TODAY);
+  it("コードブロックや前後の文、余分な , があっても読む", () => {
+    const body = '{"items":[{"title":"福岡出張","kind":"project",}],"skipped":[]}';
+    for (const t of [body, "```json\n" + body + "\n```", "整理しました。\n```\n" + body + "\n```\nご確認ください", "JSON\n" + body]) {
+      const r = readPastedAnswer(t);
+      expect(r.ok && sanitizePlan(r.answer, ctx)[0].title).toBe("福岡出張");
+    }
+  });
+  it("依頼文を貼った・途中で切れた・形が違うときは、直し方を出す", () => {
+    const err = (t: string) => {
+      const r = readPastedAnswer(t);
+      return r.ok ? "" : r.error;
+    };
+    expect(err(buildPrompt("メモ", ctx, true))).toContain("依頼文のほう");
+    expect(err('{"items":[{"title":"a"')).toContain("読み取れません");
+    expect(err('{"a":1}')).toContain("形が違います");
   });
 });

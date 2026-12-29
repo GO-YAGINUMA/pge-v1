@@ -16,7 +16,7 @@ import { lanesOf, sortedCategories } from "@/lib/view";
 
 export type MemoKind = "milestone" | "project";
 export type MemoAction = "create" | "update";
-export type MemoEngine = "anthropic" | "gemini" | "fallback";
+export type MemoEngine = "anthropic" | "gemini" | "chat" | "fallback";
 
 /** プロジェクトの下に足す子タスク */
 export interface MemoTaskPlan {
