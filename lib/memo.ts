@@ -565,6 +565,24 @@ function readTaskLine(text: string, ctx: MemoContext) {
   };
 }
 
+/**
+ * 子タスクの表に貼り付けた文章を読む。1行が1件（字下げや「・」「└」は外す）。
+ * 担当が書いていない行は otherwise。登録のない人は未設定にして、notes で知らせる。
+ */
+export function parseTaskLines(text: string, ctx: MemoContext, otherwise: string | null) {
+  const notes = new Set<string>();
+  const tasks = text.split(/\r?\n/).flatMap((raw) => {
+    const body = dropTemplate(raw.replace(CHILD_RE, "").replace(BULLET_RE, "").trim());
+    if (!body) return [];
+    const t = readTaskLine(body, ctx);
+    const h = resolveHolder(t.ball_holder, ctx, otherwise);
+    if (h.note) notes.add(h.note);
+    const [start_date, due_date] = t.start_date && t.due_date && t.due_date < t.start_date ? [t.due_date, t.start_date] : [t.start_date, t.due_date];
+    return [{ title: t.title, ball_holder_id: h.id, start_date, due_date }];
+  });
+  return { tasks, notes: [...notes] };
+}
+
 /** 書かれた名前から登録済みのメンバーを探す。「田中さん」「田中（営業）」のような書き方も読む。2人以上に当てはまるときは選ばない */
 export function findMember(ctx: MemoContext, name: string): string | null {
   const clean = (s: string) => s.replace(/[（(].*$/, "").replace(/\s+/g, "").replace(/(さん|様|氏|くん|ちゃん)$/, "");

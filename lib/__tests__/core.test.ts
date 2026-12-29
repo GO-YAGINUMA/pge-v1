@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan, sanitizeSkipped, type MemoContext } from "@/lib/memo";
+import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, parseTaskLines, reconcilePlan, sanitizePlan, sanitizeSkipped, type MemoContext } from "@/lib/memo";
 import { contrast, textColor } from "@/lib/color";
 import { dragDate, dragDates } from "@/lib/dates";
 import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative, updateTask } from "@/lib/ops";
@@ -415,5 +415,18 @@ describe("メモの凡例にそった読み取り", () => {
     ["再来月の中旬", "2027-02-11", "2027-02-20"],
   ])("%s", (text, start, end) => {
     expect(parseDateSpan(`経企 会議 ${text}`, TODAY)).toMatchObject({ start, end, deadline: false });
+  });
+});
+
+describe("子タスクの表への貼り付け", () => {
+  it("1行を1件として、日付と担当を読む", () => {
+    const ctx = buildMemoContext(buildSeed(NOW), TODAY);
+    const { tasks, notes } = parseTaskLines("・ブースの設計　1/15〜1/31　八木沼\n\n└ 配布資料の印刷 2/10まで\n申し込み　山本さん", ctx, null);
+    expect(tasks).toEqual([
+      { title: "ブースの設計", ball_holder_id: "member_yaginuma", start_date: "2027-01-15", due_date: "2027-01-31" },
+      { title: "配布資料の印刷", ball_holder_id: null, start_date: null, due_date: "2027-02-10" },
+      { title: "申し込み", ball_holder_id: null, start_date: null, due_date: null },
+    ]);
+    expect(notes).toHaveLength(1);
   });
 });

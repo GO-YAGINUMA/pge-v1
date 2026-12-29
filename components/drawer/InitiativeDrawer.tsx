@@ -4,11 +4,12 @@
  * 親プロジェクトの詳細ドロワー：基本情報・連携タグ・配下の WBS 子タスクをその場で編集する。
  * 既存のものは変えた端から保存する。新規は「追加する」で作る。
  */
-import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { InitiativeHistory } from "@/components/changes/InitiativeHistory";
 import { DrawerFrame } from "@/components/drawer/DrawerFrame";
 import { revealOnRoadmap } from "@/components/roadmap/reveal";
+import { TaskTable, type NewTask, type TaskRow } from "@/components/drawer/TaskTable";
 import { useStore } from "@/components/store/DataStore";
 import { useNav, type DrawerTarget } from "@/components/store/useNav";
 import {
@@ -22,7 +23,6 @@ import {
   StallBadge,
   StatusChip,
   StatusSelect,
-  TaskDatesWarning,
   cx,
 } from "@/components/ui";
 import { textColor } from "@/lib/color";
@@ -37,7 +37,6 @@ import {
   moveTask,
   newId,
   tasksOf,
-  toggleTaskDone,
   updateInitiative,
   updateTask,
   type InitiativeDraft,
@@ -50,7 +49,7 @@ import { businessDaysBetween, toDateOnly } from "@/lib/business-days";
 type Target = Extract<DrawerTarget, { kind: "initiative" } | { kind: "new_initiative" }>;
 
 export function InitiativeDrawer({ target }: { target: Target }) {
-  const { data, today, update } = useStore();
+  const { data, today, update, notify } = useStore();
   const { openDrawer, tab } = useNav();
   const close = () => openDrawer(null);
 
@@ -62,17 +61,35 @@ export function InitiativeDrawer({ target }: { target: Target }) {
   const stall = initiativeStall(ini, data.initiative_tasks, today, data.stall_rule);
   const rule = ruleText(data.stall_rule);
   const tasks = tasksOf(data, ini.initiative_id);
-  const done = tasks.filter((t) => t.status === "done").length;
   const patch = (p: Partial<InitiativeDraft>) => update((d, now) => updateInitiative(d, ini.initiative_id, p, now));
   const addMemberThen = (name: string, apply: (d: PgeData, id: string, now: string) => PgeData) =>
     update((d, now) => {
       const r = ensureMember(d, name);
       return apply(r.data, r.member_id, now);
     });
+  const addMember = (name: string) => {
+    let id: string | null = null;
+    update((d) => {
+      const r = ensureMember(d, name);
+      id = r.member_id;
+      return r.data;
+    });
+    return id;
+  };
   const idle = businessDaysBetween(toDateOnly(ini.updated_at), today);
+
+  const addTasks = (items: NewTask[], notes: string[]) => {
+    const ids = items.map(() => newId("task"));
+    if (!update((d, now) => items.reduce((acc, t, i) => addTask(acc, ini.initiative_id, t.title, now, t, ids[i]), d))) return false;
+    if (items.length > 1 || notes.length) {
+      notify([`子タスクを ${items.length} 件追加しました`, ...notes].join("。"), () => update((d, now) => ids.reduce((acc, id) => deleteTask(acc, id, now), d)));
+    }
+    return true;
+  };
 
   return (
     <DrawerFrame
+      wide
       onClose={close}
       title={<CommitInput ariaLabel="プロジェクト名" className="text-[15px] font-bold" value={ini.title} onCommit={(v) => v.trim() && patch({ title: v.trim() })} />}
       badge={
@@ -110,7 +127,7 @@ export function InitiativeDrawer({ target }: { target: Target }) {
       <div className="space-y-5">
         <section>
           <SectionTitle>基本情報</SectionTitle>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Field label="状態">
               <StatusSelect value={ini.status} onChange={(status) => patch({ status })} />
             </Field>
@@ -135,7 +152,29 @@ export function InitiativeDrawer({ target }: { target: Target }) {
               onChange={(lead_category_id, lane_id) => patch({ lead_category_id, lane_id })}
             />
           </div>
-          <div className="mt-3">
+        </section>
+
+        <div>
+          <TaskTable
+            key={ini.initiative_id}
+            data={data}
+            today={today}
+            defaultHolder={ini.ball_holder_id}
+            rows={tasks.map((t) => ({ ...t, key: t.task_id, fresh: isNew(t, today), stall: taskStall(t, today, data.stall_rule) }))}
+            onPatch={(id, p) => update((d, now) => updateTask(d, id, p, now))}
+            onAdd={addTasks}
+            onDelete={(id, title) => window.confirm(`子タスク「${title}」を削除しますか？`) && update((d, now) => deleteTask(d, id, now))}
+            onMove={(id, dir) => update((d, now) => moveTask(d, id, dir, now))}
+            onAddMember={addMember}
+          />
+          <p className="mt-1 text-[11px] text-ink-muted">
+            子タスクを動かすと、親プロジェクトの最終更新日も進みます（滞留アラートが消えます）。🟡鈍化：{rule.slowing}、🔴頓挫リスク：{rule.stalled}。開始日が来るまでは数えません。
+          </p>
+        </div>
+
+        <section>
+          <SectionTitle>連携・メモ</SectionTitle>
+          <div>
             <CollaboratorPicker data={data} lead={ini.lead_category_id} value={ini.collaborator_category_ids} onChange={(v) => patch({ collaborator_category_ids: v })} />
           </div>
           <div className="mt-3">
@@ -145,133 +184,9 @@ export function InitiativeDrawer({ target }: { target: Target }) {
           </div>
         </section>
 
-        <section>
-          <SectionTitle right={<span className="text-[11px] text-ink-muted">完了 {done} / {tasks.length}</span>}>WBS 子タスク</SectionTitle>
-          {tasks.length > 0 && (
-            <div className="mb-2 h-1.5 overflow-hidden rounded bg-surface-sub">
-              <div className="h-full bg-health-green" style={{ width: `${(done / tasks.length) * 100}%` }} />
-            </div>
-          )}
-          <ul className="divide-y divide-line rounded-md border border-line">
-            {tasks.map((t, idx) => {
-              const s = taskStall(t, today, data.stall_rule);
-              return (
-                <li key={t.task_id} className={cx("px-2 py-2", s.level === "stalled" && "bg-health-red-bg/50", s.level === "slowing" && "bg-health-yellow-bg/50")}>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`「${t.title}」を完了にする`}
-                      className="h-4 w-4 accent-[var(--health-green)]"
-                      checked={t.status === "done"}
-                      onChange={() => update((d, now) => toggleTaskDone(d, t.task_id, now))}
-                    />
-                    <CommitInput
-                      ariaLabel="タスク名"
-                      className={cx("input-sm flex-1 border-transparent", t.status === "done" && "text-ink-muted line-through")}
-                      value={t.title}
-                      onCommit={(v) => v.trim() && update((d, now) => updateTask(d, t.task_id, { title: v.trim() }, now))}
-                    />
-                    <NewBadge show={isNew(t, today)} />
-                    <div className="flex">
-                      <Button size="sm" variant="plain" disabled={idx === 0} title="上へ" onClick={() => update((d, now) => moveTask(d, t.task_id, -1, now))}>
-                        <ChevronUp size={14} />
-                      </Button>
-                      <Button size="sm" variant="plain" disabled={idx === tasks.length - 1} title="下へ" onClick={() => update((d, now) => moveTask(d, t.task_id, 1, now))}>
-                        <ChevronDown size={14} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="plain"
-                        title="削除"
-                        onClick={() => window.confirm(`タスク「${t.title}」を削除しますか？`) && update((d, now) => deleteTask(d, t.task_id, now))}
-                      >
-                        <Trash2 size={13} />
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-6">
-                    <StatusSelect small value={t.status} onChange={(status) => update((d, now) => updateTask(d, t.task_id, { status }, now))} />
-                    <MemberSelect
-                      small
-                      data={data}
-                      value={t.ball_holder_id}
-                      onChange={(id) => update((d, now) => updateTask(d, t.task_id, { ball_holder_id: id }, now))}
-                      onAddMember={(name) => addMemberThen(name, (d, id, now) => updateTask(d, t.task_id, { ball_holder_id: id }, now))}
-                    />
-                    <StallBadge stall={s} />
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6">
-                    <label className="flex items-center gap-1 text-[11px] text-ink-muted">
-                      開始日
-                      <input
-                        type="date"
-                        className="input input-sm w-auto"
-                        value={t.start_date ?? ""}
-                        onChange={(e) => update((d, now) => updateTask(d, t.task_id, { start_date: e.target.value || null }, now))}
-                      />
-                    </label>
-                    <label className="flex items-center gap-1 text-[11px] text-ink-muted">
-                      期限
-                      <input
-                        type="date"
-                        className="input input-sm w-auto"
-                        value={t.due_date ?? ""}
-                        min={t.start_date ?? undefined}
-                        onChange={(e) => update((d, now) => updateTask(d, t.task_id, { due_date: e.target.value || null }, now))}
-                      />
-                    </label>
-                    <TaskDatesWarning task={t} />
-                  </div>
-                </li>
-              );
-            })}
-            <li className="px-2 py-2">
-              <AddTaskRow onAdd={(title, start, due) => update((d, now) => addTask(d, ini.initiative_id, title, now, { start_date: start, due_date: due }))} />
-            </li>
-          </ul>
-          <p className="mt-2 text-[11px] text-ink-muted">
-            タスクを動かすと、親プロジェクトの最終更新日も進みます（滞留アラートが消えます）。🟡鈍化：{rule.slowing}、🔴頓挫リスク：{rule.stalled}。開始日が来るまでは数えません。
-          </p>
-        </section>
-
         <InitiativeHistory key={ini.initiative_id} initiativeId={ini.initiative_id} />
       </div>
     </DrawerFrame>
-  );
-}
-
-function AddTaskRow({ onAdd }: { onAdd: (title: string, start: string | null, due: string | null) => void }) {
-  const [title, setTitle] = useState("");
-  const [start, setStart] = useState("");
-  const [due, setDue] = useState("");
-  const submit = () => {
-    if (!title.trim()) return;
-    onAdd(title.trim(), start || null, due || null);
-    setTitle("");
-    setStart("");
-    setDue("");
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <input
-        className="input input-sm basis-full"
-        placeholder="＋ タスクを追加（Enter）"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && submit()}
-      />
-      <label className="flex items-center gap-1 text-[11px] text-ink-muted">
-        開始日
-        <input type="date" className="input input-sm w-auto" value={start} onChange={(e) => setStart(e.target.value)} />
-      </label>
-      <label className="flex items-center gap-1 text-[11px] text-ink-muted">
-        期限
-        <input type="date" className="input input-sm w-auto" value={due} min={start || undefined} onChange={(e) => setDue(e.target.value)} />
-      </label>
-      <Button size="sm" onClick={submit} disabled={!title.trim()}>
-        追加
-      </Button>
-    </div>
   );
 }
 
@@ -373,32 +288,48 @@ function NewInitiative({
     start_date: today,
     end_date: addDays(today, 30),
   });
+  const [rows, setRows] = useState<TaskRow[]>([]);
+  /** 書きかけの子タスク。Enter を押していなくても、一緒に追加する */
+  const [pending, setPending] = useState<NewTask | null>(null);
+  const patchRow = (key: string, p: Partial<TaskRow>) => setRows((cur) => cur.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const set = (p: Partial<InitiativeDraft>) => setDraft((d) => ({ ...d, ...p }));
-  const ok = draft.title.trim() && draft.lane_id && draft.end_date >= draft.start_date;
+  const ready = draft.title.trim() && draft.lane_id && draft.end_date >= draft.start_date;
   const submit = () => {
-    if (!ok) return;
+    if (!ready) return;
     const id = newId("ini");
-    if (!update((d, now) => createInitiative(d, { ...draft, title: draft.title.trim() }, now, id))) return;
-    notify(`「${draft.title.trim()}」を追加しました`);
+    const tasks = pending ? [...rows, { ...pending, status: "not_started" as const }] : rows;
+    const ok = update((d, now) =>
+      tasks.reduce(
+        (acc, t) => {
+          const taskId = newId("task");
+          const added = addTask(acc, id, t.title, now, t, taskId);
+          return t.status === "not_started" ? added : updateTask(added, taskId, { status: t.status }, now);
+        },
+        createInitiative(d, { ...draft, title: draft.title.trim() }, now, id),
+      ),
+    );
+    if (!ok) return;
+    notify(`「${draft.title.trim()}」を${tasks.length ? `、子タスク ${tasks.length} 件と一緒に` : ""}追加しました`);
     revealOnRoadmap(draft.start_date, draft.end_date);
     openDrawer({ kind: "initiative", id });
   };
   return (
     <DrawerFrame
+      wide
       onClose={onClose}
       title="親プロジェクトを追加"
       footer={
         <>
           <span className="flex-1" />
           <Button onClick={onClose}>やめる</Button>
-          <Button variant="primary" onClick={submit} disabled={!ok}>
+          <Button variant="primary" onClick={submit} disabled={!ready}>
             追加する
           </Button>
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-3">
-        <div className="col-span-2">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="col-span-full">
           <Field label="プロジェクト名">
             <input autoFocus className="input" value={draft.title} onChange={(e) => set({ title: e.target.value })} placeholder="例：展示会出展準備（訴求・デモ資料・ブース設計）" />
           </Field>
@@ -425,16 +356,43 @@ function NewInitiative({
             }}
           />
         </Field>
-        <div className="col-span-2">
+        <div className="col-span-full my-2">
+          <TaskTable
+            data={data}
+            today={today}
+            defaultHolder={draft.ball_holder_id}
+            rows={rows}
+            onPatch={patchRow}
+            onAdd={(items, notes) => {
+              setRows((cur) => [...cur, ...items.map((t) => ({ ...t, key: newId("task"), status: "not_started" as const }))]);
+              if (notes.length) notify(notes.join("。"));
+              return true;
+            }}
+            onDelete={(key) => setRows((cur) => cur.filter((x) => x.key !== key))}
+            onMove={(key, dir) =>
+              setRows((cur) => {
+                const from = cur.findIndex((x) => x.key === key);
+                const next = [...cur];
+                next.splice(from + dir, 0, ...next.splice(from, 1));
+                return next;
+              })
+            }
+            onAddMember={(name) => {
+              const id = newId("member");
+              return update((d) => ({ ...d, members: [...d.members, { member_id: id, name, affiliation: "", sort_order: d.members.length + 1 }] })) ? id : null;
+            }}
+            onPending={setPending}
+          />
+        </div>
+        <div className="col-span-full">
           <CollaboratorPicker data={data} lead={draft.lead_category_id} value={draft.collaborator_category_ids} onChange={(v) => set({ collaborator_category_ids: v })} />
         </div>
-        <div className="col-span-2">
+        <div className="col-span-full">
           <Field label="メモ">
             <textarea className="input min-h-16" value={draft.description} onChange={(e) => set({ description: e.target.value })} />
           </Field>
         </div>
       </div>
-      <p className="mt-4 text-[11px] text-ink-muted">追加したあと、WBS 子タスクを足せます。</p>
     </DrawerFrame>
   );
 }
