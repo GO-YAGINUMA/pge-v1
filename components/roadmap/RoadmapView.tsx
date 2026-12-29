@@ -10,9 +10,10 @@ import { useEffect, useRef, useState } from "react";
 import { useDayDrag } from "@/components/roadmap/useDayDrag";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
-import { Button, STALL_STYLE, cx } from "@/components/ui";
+import { Button, NewBadge, STALL_STYLE, cx } from "@/components/ui";
 import { textColor } from "@/lib/color";
 import { addMonths, diffDays, dragDate, dragDates, fmtShort, monthEnd, monthStart, type DragMode } from "@/lib/dates";
+import { NEW_DAYS, isNew } from "@/lib/new-mark";
 import { updateInitiative, updateMilestone } from "@/lib/ops";
 import { STALL_LABEL, ruleText, type InitiativeStall } from "@/lib/stagnation";
 import type { Initiative, Milestone, PgeData } from "@/lib/types";
@@ -208,10 +209,10 @@ export function RoadmapView() {
 
               <div className="relative">
                 {/* マイルストーンの行（◆と名前）。縦線はこのカテゴリーのレーン全体に引く（この div を基準に置く） */}
-                <MilestoneRow milestones={g.milestones} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} dayPx={timelineW / total} onDate={changeMilestoneDate} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
+                <MilestoneRow milestones={g.milestones} today={today} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} dayPx={timelineW / total} onDate={changeMilestoneDate} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
 
                 {g.rows.map((row) => {
-                  const bars = placeBars(row.initiatives, barSpan, (i) => barLabelWidth(i, data, stalls.get(i.initiative_id)!, row.borrowed), timelineW);
+                  const bars = placeBars(row.initiatives, barSpan, (i) => barLabelWidth(i, data, stalls.get(i.initiative_id)!, row.borrowed, isNew(i, today)), timelineW);
                   const trackCount = Math.max(1, ...bars.map((b) => b.track + 1));
                   return (
                     <div key={row.key} className="flex border-t border-line/60" style={{ minHeight: trackCount * TRACK_H + 10 }}>
@@ -237,6 +238,7 @@ export function RoadmapView() {
                             ini={ini}
                             data={data}
                             stall={stalls.get(ini.initiative_id)!}
+                            fresh={isNew(ini, today)}
                             top={5 + track * TRACK_H}
                             spill={spill}
                             rangeStart={rangeStart}
@@ -264,12 +266,12 @@ export function RoadmapView() {
 }
 
 /** 名前が重ならないよう、近いマイルストーンは段を変える（ラベルの幅は文字数からの目安） */
-function stackMilestones(items: Milestone[], pos: (d: string) => number): { m: Milestone; line: number }[] {
+function stackMilestones(items: Milestone[], pos: (d: string) => number, today: string): { m: Milestone; line: number }[] {
   const TIMELINE_PX = 1000;
   const ends: number[] = [];
   return items.map((m) => {
     const left = pos(m.date);
-    const width = (m.title.length * 11 + 56) / TIMELINE_PX;
+    const width = (m.title.length * 11 + 56 + (isNew(m, today) ? NEW_W : 0)) / TIMELINE_PX;
     let line = ends.findIndex((e) => e < left);
     if (line < 0) line = ends.length;
     ends[line] = left + width;
@@ -278,9 +280,12 @@ function stackMilestones(items: Milestone[], pos: (d: string) => number): { m: M
 }
 
 const MS_LINE_H = 22;
+/** 「NEW」の目印の幅（px。間も含む） */
+const NEW_W = 38;
 
 function MilestoneRow({
   milestones,
+  today,
   pos,
   at,
   rangeStart,
@@ -291,6 +296,7 @@ function MilestoneRow({
   onOpen,
 }: {
   milestones: Milestone[];
+  today: string;
   pos: (d: string) => number;
   at: (p: number) => string;
   rangeStart: string;
@@ -303,7 +309,7 @@ function MilestoneRow({
 }) {
   const visible = milestones.filter((m) => m.date >= rangeStart && m.date <= rangeEnd);
   const hidden = milestones.length - visible.length;
-  const placed = stackMilestones(visible, pos);
+  const placed = stackMilestones(visible, pos, today);
   const lines = Math.max(1, ...placed.map((p) => p.line + 1));
   return (
     <div className="flex" style={{ height: lines * MS_LINE_H + 4 }}>
@@ -311,7 +317,7 @@ function MilestoneRow({
         ◆ マイルストーン{hidden > 0 && <span className="ml-1">（範囲外 {hidden}）</span>}
       </div>
       {placed.map(({ m, line }) => (
-        <MilestoneMark key={m.milestone_id} ms={m} top={3 + line * MS_LINE_H} left={(d) => at(pos(d))} rangeStart={rangeStart} rangeEnd={rangeEnd} color={color} dayPx={dayPx} onDate={(next) => onDate(m, next)} onOpen={() => onOpen(m.milestone_id)} />
+        <MilestoneMark key={m.milestone_id} ms={m} fresh={isNew(m, today)} top={3 + line * MS_LINE_H} left={(d) => at(pos(d))} rangeStart={rangeStart} rangeEnd={rangeEnd} color={color} dayPx={dayPx} onDate={(next) => onDate(m, next)} onOpen={() => onOpen(m.milestone_id)} />
       ))}
     </div>
   );
@@ -320,6 +326,7 @@ function MilestoneRow({
 /** ◆と名前・縦の点線。動かしている間は、点線も一緒に動く（段は離すまで変えない） */
 function MilestoneMark({
   ms,
+  fresh,
   top,
   left,
   rangeStart,
@@ -330,6 +337,7 @@ function MilestoneMark({
   onOpen,
 }: {
   ms: Milestone;
+  fresh: boolean;
   top: number;
   left: (d: string) => string;
   rangeStart: string;
@@ -368,6 +376,7 @@ function MilestoneMark({
           </span>
         )}
         <span className="inline-block h-[11px] w-[11px] rotate-45 border-2 border-white shadow" style={{ background: color }} aria-hidden />
+        <NewBadge show={fresh} />
         {fmtShort(date)} {ms.title}
       </button>
       <div aria-hidden className="pointer-events-none absolute bottom-0 top-[4px] z-[1] border-l-2 border-dashed" style={{ left: left(date), borderColor: moving ? color : `${color}99` }} />
@@ -388,11 +397,12 @@ function taskText(ini: Initiative, data: PgeData): string {
 }
 
 /** バーの中身を全部出すのに要る幅の目安（px）。Bar の並びに合わせる */
-function barLabelWidth(ini: Initiative, data: PgeData, stall: InitiativeStall, borrowed: boolean): number {
+function barLabelWidth(ini: Initiative, data: PgeData, stall: InitiativeStall, borrowed: boolean, fresh: boolean): number {
   const collab = collabText(ini, data, borrowed);
   const tasks = taskText(ini, data);
   return (
     22 +
+    (fresh ? NEW_W : 0) +
     textWidth(ini.title, 12) +
     (collab ? textWidth(collab, 10) + 14 : 0) +
     (tasks ? textWidth(tasks, 10) + 4 : 0) +
@@ -406,6 +416,7 @@ function Bar({
   ini: saved,
   data,
   stall,
+  fresh,
   top,
   spill,
   rangeStart,
@@ -419,6 +430,7 @@ function Bar({
   ini: Initiative;
   data: PgeData;
   stall: InitiativeStall;
+  fresh: boolean;
   top: number;
   spill: "right" | "left";
   rangeStart: string;
@@ -493,6 +505,7 @@ function Bar({
       {ini.start_date < rangeStart && <span aria-hidden>‹</span>}
       {stall.level !== "ok" && <span aria-hidden>{s.icon}</span>}
       {done && <span aria-hidden>✓</span>}
+      <NewBadge show={fresh} />
       <span className="shrink-0 font-bold">{ini.title}</span>
       {collab && (
         <span className="shrink-0 rounded bg-surface/80 px-1 text-[10px] font-bold text-ink-muted">
@@ -517,6 +530,10 @@ function Legend({ rule }: { rule: ReturnType<typeof ruleText> }) {
       <span>🔴 頓挫リスク：{rule.stalled}（配下のタスクも含む）</span>
       <span>点線の枠：他カテゴリーが主幹で、連携として出ている案件</span>
       <span>‹ › 表示範囲の外に続く</span>
+      <span>
+        <NewBadge show className="mr-1" />
+        追加から{NEW_DAYS}営業日まで
+      </span>
       <span>バーをつかむと期間を動かせます（端は開始日・終了日だけ）。◆もつかむと日付を動かせます</span>
     </div>
   );

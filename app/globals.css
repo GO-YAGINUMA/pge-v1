@@ -91,6 +91,20 @@ body {
     outline-offset: 0;
     border-color: var(--accent);
   }
+  .new-badge {
+    display: inline-block;
+    flex-shrink: 0;
+    border: 1px solid #1f5fbf;
+    border-radius: 4px;
+    background: #1f5fbf;
+    color: #fff;
+    padding: 0 4px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 14px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
   .input-sm {
     padding: 2px 6px;
     font-size: 12px;

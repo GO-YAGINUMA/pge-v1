@@ -6,8 +6,9 @@ import { CategoryLaneFields } from "@/components/drawer/InitiativeDrawer";
 import { DrawerFrame } from "@/components/drawer/DrawerFrame";
 import { useStore } from "@/components/store/DataStore";
 import { useNav, type DrawerTarget } from "@/components/store/useNav";
-import { Button, CategoryTag, CommitInput, Field } from "@/components/ui";
+import { Button, CategoryTag, CommitInput, Field, NewBadge } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
+import { isNew } from "@/lib/new-mark";
 import { createMilestone, deleteMilestone, newId, updateMilestone, type MilestoneDraft } from "@/lib/ops";
 import { categoryOf, sortedCategories } from "@/lib/view";
 
@@ -76,6 +77,7 @@ export function MilestoneDrawer({ target }: { target: Target }) {
       title={<CommitInput ariaLabel="マイルストーン名" className="text-[15px] font-bold" value={ms.title} onCommit={(v) => v.trim() && patch({ title: v.trim() })} />}
       badge={
         <>
+          <NewBadge show={isNew(ms, today)} />
           <span className="text-[11px] font-bold text-ink-muted">◆ マイルストーン</span>
           <CategoryTag category={categoryOf(data, ms.category_id)} />
           <span className="text-[11px] text-ink-muted">{fmtDate(ms.date)}</span>

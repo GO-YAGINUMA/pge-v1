@@ -8,9 +8,10 @@ import { Columns3, List, Plus } from "lucide-react";
 import { useMemo, useState, type DragEvent } from "react";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
-import { Button, CategoryTag, MemberSelect, StallBadge, StatusChip, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
+import { Button, CategoryTag, MemberSelect, NewBadge, StallBadge, StatusChip, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
 import { businessDaysBetween, toDateOnly } from "@/lib/business-days";
 import { fmtShort } from "@/lib/dates";
+import { isNew } from "@/lib/new-mark";
 import { addTask, ensureMember, tasksOf, toggleTaskDone, updateInitiative, updateTask } from "@/lib/ops";
 import { taskStall, type InitiativeStall } from "@/lib/stagnation";
 import { WORK_STATUSES, WORK_STATUS_LABEL, type Initiative, type WorkStatus } from "@/lib/types";
@@ -183,7 +184,10 @@ function Card({ ini, stall, onOpen }: { ini: Initiative; stall: InitiativeStall;
         <CategoryTag small category={categoryOf(data, ini.lead_category_id)} />
         <span className="text-[10px] text-ink-muted">{laneLabel(laneOf(data, ini.lane_id))}</span>
       </div>
-      <div className="wrap-title text-[13px] font-bold leading-snug">{ini.title}</div>
+      <div className="wrap-title text-[13px] font-bold leading-snug">
+        <NewBadge show={isNew(ini, today)} className="mr-1 align-[1px]" />
+        {ini.title}
+      </div>
       {collab && <div className="mt-0.5 text-[10px] font-bold text-ink-muted">{collab}</div>}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-ink-muted">
         <span className="whitespace-nowrap">開始 <b className="text-ink">{fmtShort(ini.start_date)}</b></span>
@@ -259,6 +263,7 @@ function ListView({
               <tr key={ini.initiative_id} className={cx("border-t border-line", stall.level === "stalled" && "bg-health-red-bg/60", stall.level === "slowing" && "bg-health-yellow-bg/60")}>
                 <td className="px-3 py-2">
                   <button type="button" className="text-left text-[13px] font-bold hover:underline" onClick={() => openDrawer({ kind: "initiative", id: ini.initiative_id })}>
+                    <NewBadge show={isNew(ini, today)} className="mr-1 align-[1px]" />
                     {ini.title}
                   </button>
                   <div className="text-[10px] text-ink-muted">
@@ -286,7 +291,10 @@ function ListView({
                     <td className="py-1.5 pl-8 pr-2">
                       <label className="flex items-center gap-2">
                         <input type="checkbox" checked={t.status === "done"} onChange={() => update((d, now) => toggleTaskDone(d, t.task_id, now))} />
-                        <span className={cx(t.status === "done" && "text-ink-muted line-through")}>{t.title}</span>
+                        <span className={cx(t.status === "done" && "text-ink-muted line-through")}>
+                          <NewBadge show={isNew(t, today)} className="mr-1 align-[1px]" />
+                          {t.title}
+                        </span>
                       </label>
                     </td>
                     <td />

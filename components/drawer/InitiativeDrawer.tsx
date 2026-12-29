@@ -16,6 +16,7 @@ import {
   CommitInput,
   Field,
   MemberSelect,
+  NewBadge,
   SectionTitle,
   StallBadge,
   StatusChip,
@@ -25,6 +26,7 @@ import {
 } from "@/components/ui";
 import { textColor } from "@/lib/color";
 import { addDays, fmtDate } from "@/lib/dates";
+import { isNew } from "@/lib/new-mark";
 import {
   addTask,
   createInitiative,
@@ -74,6 +76,7 @@ export function InitiativeDrawer({ target }: { target: Target }) {
       title={<CommitInput ariaLabel="プロジェクト名" className="text-[15px] font-bold" value={ini.title} onCommit={(v) => v.trim() && patch({ title: v.trim() })} />}
       badge={
         <>
+          <NewBadge show={isNew(ini, today)} />
           <CategoryTag category={categoryOf(data, ini.lead_category_id)} />
           <StatusChip status={ini.status} />
           <StallBadge stall={stall} />
@@ -167,6 +170,7 @@ export function InitiativeDrawer({ target }: { target: Target }) {
                       value={t.title}
                       onCommit={(v) => v.trim() && update((d, now) => updateTask(d, t.task_id, { title: v.trim() }, now))}
                     />
+                    <NewBadge show={isNew(t, today)} />
                     <div className="flex">
                       <Button size="sm" variant="plain" disabled={idx === 0} title="上へ" onClick={() => update((d, now) => moveTask(d, t.task_id, -1, now))}>
                         <ChevronUp size={14} />

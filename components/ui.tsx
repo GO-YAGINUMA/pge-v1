@@ -74,6 +74,16 @@ export function StallBadge({ stall, withReason = true }: { stall: Stall; withRea
   );
 }
 
+/** 追加したばかりの目印。出すかどうかは lib/new-mark.ts で決める */
+export function NewBadge({ show, className }: { show: boolean; className?: string }) {
+  if (!show) return null;
+  return (
+    <span className={cx("new-badge", className)} title="追加したばかり（3営業日で消えます）">
+      NEW
+    </span>
+  );
+}
+
 export function CategoryTag({ category, small }: { category: Category | undefined; small?: boolean }) {
   if (!category) return null;
   return (
