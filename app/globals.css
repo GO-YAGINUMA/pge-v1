@@ -1,4 +1,8 @@
-@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap");
+/* フォント：英数字は Noto Sans JP（latin だけ読み込む）、日本語は BIZ UDゴシック。アプリに同梱して配る */
+@import "@fontsource/noto-sans-jp/latin-400.css";
+@import "@fontsource/noto-sans-jp/latin-700.css";
+@import "@fontsource/biz-udgothic/400.css";
+@import "@fontsource/biz-udgothic/700.css";
 @import "tailwindcss";
 
 /*
@@ -40,14 +44,13 @@
   --color-health-green-bg: var(--health-green-bg);
   --color-health-none: var(--health-none);
   --color-health-none-bg: var(--health-none-bg);
-  --font-sans: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+  --font-sans: "Noto Sans JP", "BIZ UDGothic", "Hiragino Sans", system-ui, sans-serif;
 }
 
 body {
   background: var(--surface-sub);
   color: var(--ink);
   font-family: var(--font-sans);
-  font-feature-settings: "palt";
 }
 
 /* フォーム部品の共通の見た目（components 層に置き、w-auto などのユーティリティで上書きできるようにする） */
