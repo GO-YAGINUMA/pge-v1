@@ -235,3 +235,9 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
     </div>
   );
 }
+
+/** 期限が開始日より前のとき。日付は勝手に直さず、文字で知らせる */
+export function TaskDatesWarning({ task }: { task: { start_date: string | null; due_date: string | null } }) {
+  if (!task.start_date || !task.due_date || task.due_date >= task.start_date) return null;
+  return <span className="block text-[11px] font-bold text-health-red">期限が開始日より前です</span>;
+}

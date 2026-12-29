@@ -68,6 +68,9 @@ create table if not exists public.milestones (
   updated_at timestamptz not null
 );
 
+-- Vol.15 で足した列（子タスクの開始日。任意）
+alter table public.initiative_tasks add column if not exists start_date date;
+
 -- 1行だけの表（「自分」と最終保存の日時）
 create table if not exists public.app_settings (
   id integer primary key default 1 check (id = 1),
@@ -253,7 +256,7 @@ begin
     select * from jsonb_populate_recordset(null::public.initiative_tasks, coalesce(u -> 'initiative_tasks', '[]'))
     on conflict (task_id) do update set
       initiative_id = excluded.initiative_id, title = excluded.title, status = excluded.status,
-      ball_holder_id = excluded.ball_holder_id, due_date = excluded.due_date, sort_order = excluded.sort_order,
+      ball_holder_id = excluded.ball_holder_id, start_date = excluded.start_date, due_date = excluded.due_date, sort_order = excluded.sort_order,
       updated_at = excluded.updated_at;
 
   insert into public.milestones
@@ -305,4 +308,8 @@ grant execute on function public.pge_apply(jsonb) to service_role;
 
 notify pgrst, 'reload schema';
 
-select '準備ができました' as result;
+-- 新しい版が入ったかは、2つ目の列で確かめる
+select '準備ができました' as result,
+  (select count(*) from public.initiative_tasks) as "タスクの件数",
+  case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'initiative_tasks' and column_name = 'start_date')
+    then 'あり' else 'なし' end as "タスクの開始日の列";

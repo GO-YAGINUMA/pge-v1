@@ -8,7 +8,7 @@ import { Columns3, List, Plus } from "lucide-react";
 import { useMemo, useState, type DragEvent } from "react";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
-import { Button, CategoryTag, MemberSelect, StallBadge, StatusChip, StatusSelect, cx } from "@/components/ui";
+import { Button, CategoryTag, MemberSelect, StallBadge, StatusChip, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
 import { businessDaysBetween, toDateOnly } from "@/lib/business-days";
 import { fmtShort } from "@/lib/dates";
 import { addTask, ensureMember, tasksOf, toggleTaskDone, updateInitiative, updateTask } from "@/lib/ops";
@@ -243,9 +243,10 @@ function ListView({
             <th className="px-2 py-2">カテゴリー・レーン</th>
             <th className="px-2 py-2">状態</th>
             <th className="px-2 py-2">ボール保持者</th>
+            <th className="px-2 py-2">開始</th>
             <th className="px-2 py-2">期限</th>
             <th className="px-2 py-2">最終更新</th>
-            <th className="px-2 py-2">アラート</th>
+            <th className="whitespace-nowrap px-2 py-2">アラート</th>
           </tr>
         </thead>
         <tbody>
@@ -271,6 +272,7 @@ function ListView({
                   <StatusSelect small value={ini.status} onChange={(status) => update((d, now) => updateInitiative(d, ini.initiative_id, { status }, now))} />
                 </td>
                 <td className="px-2 py-2">{memberName(data, ini.ball_holder_id)}</td>
+                <td className="px-2 py-2 whitespace-nowrap">{fmtShort(ini.start_date)}</td>
                 <td className="px-2 py-2 whitespace-nowrap">{fmtShort(ini.end_date)}</td>
                 <td className="px-2 py-2 whitespace-nowrap">{businessDaysBetween(toDateOnly(ini.updated_at), today)}営業日前</td>
                 <td className="px-2 py-2">
@@ -303,11 +305,22 @@ function ListView({
                     <td className="px-2 py-1.5">
                       <input
                         type="date"
+                        aria-label="開始日"
+                        className="input input-sm w-auto"
+                        value={t.start_date ?? ""}
+                        onChange={(e) => update((d, now) => updateTask(d, t.task_id, { start_date: e.target.value || null }, now))}
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        type="date"
                         aria-label="期限"
+                        min={t.start_date ?? undefined}
                         className="input input-sm w-auto"
                         value={t.due_date ?? ""}
                         onChange={(e) => update((d, now) => updateTask(d, t.task_id, { due_date: e.target.value || null }, now))}
                       />
+                      <TaskDatesWarning task={t} />
                     </td>
                     <td className="px-2 py-1.5 whitespace-nowrap text-ink-muted">{businessDaysBetween(toDateOnly(t.updated_at), today)}営業日前</td>
                     <td className="px-2 py-1.5">
@@ -317,7 +330,7 @@ function ListView({
                 );
               }),
               <tr key={`${ini.initiative_id}_add`} className="border-t border-line/50">
-                <td className="py-1.5 pl-8 pr-2" colSpan={7}>
+                <td className="py-1.5 pl-8 pr-2" colSpan={8}>
                   <input
                     className="input input-sm max-w-md"
                     placeholder="＋ タスクを追加（Enter）"

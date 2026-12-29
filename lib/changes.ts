@@ -18,7 +18,7 @@ export const TABLES = {
   },
   initiative_tasks: {
     id: "task_id",
-    columns: ["task_id", "initiative_id", "title", "status", "ball_holder_id", "due_date", "sort_order", "created_at", "updated_at"],
+    columns: ["task_id", "initiative_id", "title", "status", "ball_holder_id", "start_date", "due_date", "sort_order", "created_at", "updated_at"],
   },
   milestones: {
     id: "milestone_id",

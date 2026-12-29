@@ -20,6 +20,7 @@ import {
   StallBadge,
   StatusChip,
   StatusSelect,
+  TaskDatesWarning,
   cx,
 } from "@/components/ui";
 import { textColor } from "@/lib/color";
@@ -191,22 +192,35 @@ export function InitiativeDrawer({ target }: { target: Target }) {
                       onChange={(id) => update((d, now) => updateTask(d, t.task_id, { ball_holder_id: id }, now))}
                       onAddMember={(name) => addMemberThen(name, (d, id, now) => updateTask(d, t.task_id, { ball_holder_id: id }, now))}
                     />
+                    <StallBadge stall={s} />
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6">
+                    <label className="flex items-center gap-1 text-[11px] text-ink-muted">
+                      開始日
+                      <input
+                        type="date"
+                        className="input input-sm w-auto"
+                        value={t.start_date ?? ""}
+                        onChange={(e) => update((d, now) => updateTask(d, t.task_id, { start_date: e.target.value || null }, now))}
+                      />
+                    </label>
                     <label className="flex items-center gap-1 text-[11px] text-ink-muted">
                       期限
                       <input
                         type="date"
                         className="input input-sm w-auto"
                         value={t.due_date ?? ""}
+                        min={t.start_date ?? undefined}
                         onChange={(e) => update((d, now) => updateTask(d, t.task_id, { due_date: e.target.value || null }, now))}
                       />
                     </label>
-                    <StallBadge stall={s} />
+                    <TaskDatesWarning task={t} />
                   </div>
                 </li>
               );
             })}
             <li className="px-2 py-2">
-              <AddTaskRow onAdd={(title, due) => update((d, now) => addTask(d, ini.initiative_id, title, now, { due_date: due }))} />
+              <AddTaskRow onAdd={(title, start, due) => update((d, now) => addTask(d, ini.initiative_id, title, now, { start_date: start, due_date: due }))} />
             </li>
           </ul>
           <p className="mt-2 text-[11px] text-ink-muted">
@@ -220,25 +234,34 @@ export function InitiativeDrawer({ target }: { target: Target }) {
   );
 }
 
-function AddTaskRow({ onAdd }: { onAdd: (title: string, due: string | null) => void }) {
+function AddTaskRow({ onAdd }: { onAdd: (title: string, start: string | null, due: string | null) => void }) {
   const [title, setTitle] = useState("");
+  const [start, setStart] = useState("");
   const [due, setDue] = useState("");
   const submit = () => {
     if (!title.trim()) return;
-    onAdd(title.trim(), due || null);
+    onAdd(title.trim(), start || null, due || null);
     setTitle("");
+    setStart("");
     setDue("");
   };
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <input
-        className="input input-sm flex-1"
+        className="input input-sm basis-full"
         placeholder="＋ タスクを追加（Enter）"
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && submit()}
       />
-      <input type="date" aria-label="期限" className="input input-sm w-auto" value={due} onChange={(e) => setDue(e.target.value)} />
+      <label className="flex items-center gap-1 text-[11px] text-ink-muted">
+        開始日
+        <input type="date" className="input input-sm w-auto" value={start} onChange={(e) => setStart(e.target.value)} />
+      </label>
+      <label className="flex items-center gap-1 text-[11px] text-ink-muted">
+        期限
+        <input type="date" className="input input-sm w-auto" value={due} min={start || undefined} onChange={(e) => setDue(e.target.value)} />
+      </label>
       <Button size="sm" onClick={submit} disabled={!title.trim()}>
         追加
       </Button>

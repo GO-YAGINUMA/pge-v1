@@ -76,7 +76,7 @@ export function addTask(
   initiativeId: InitiativeId,
   title: string,
   now: string,
-  opts: { ball_holder_id?: string | null; due_date?: string | null } = {},
+  opts: { ball_holder_id?: string | null; start_date?: string | null; due_date?: string | null } = {},
   id = newId("task"),
 ): PgeData {
   const siblings = data.initiative_tasks.filter((t) => t.initiative_id === initiativeId);
@@ -87,6 +87,7 @@ export function addTask(
     title,
     status: "not_started",
     ball_holder_id: opts.ball_holder_id ?? parent?.ball_holder_id ?? null,
+    start_date: opts.start_date ?? null,
     due_date: opts.due_date ?? null,
     sort_order: nextOrder(siblings),
     created_at: now,
@@ -98,7 +99,7 @@ export function addTask(
 export function updateTask(
   data: PgeData,
   taskId: TaskId,
-  patch: Partial<Pick<InitiativeTask, "title" | "status" | "ball_holder_id" | "due_date">>,
+  patch: Partial<Pick<InitiativeTask, "title" | "status" | "ball_holder_id" | "start_date" | "due_date">>,
   now: string,
 ): PgeData {
   const task = data.initiative_tasks.find((t) => t.task_id === taskId);

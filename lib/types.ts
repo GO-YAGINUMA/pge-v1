@@ -97,6 +97,9 @@ export interface InitiativeTask {
   title: string;
   status: WorkStatus;
   ball_holder_id: MemberId | null;
+  /** 開始日（任意） */
+  start_date: string | null;
+  /** 期限（任意） */
   due_date: string | null;
   sort_order: number;
   created_at: string;

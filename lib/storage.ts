@@ -97,6 +97,9 @@ export function parseImport(text: string): ImportResult {
   for (const t of data.initiative_tasks) {
     if (!iniIds.has(t.initiative_id)) return { ok: false, error: `タスク「${t.title}」の親プロジェクトがありません` };
     if (!WORK_STATUSES.includes(t.status)) return { ok: false, error: `タスク「${t.title}」の状態が違います` };
+    // Vol.14 までの控えには開始日がない
+    t.start_date ??= null;
+    if (t.start_date !== null && !isValidDate(t.start_date)) return { ok: false, error: `タスク「${t.title}」の開始日が違います` };
   }
   for (const m of data.milestones) {
     if (!catIds.has(m.category_id) || !isValidDate(m.date)) return { ok: false, error: `マイルストーン「${m.title}」の形が違います` };

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan } from "@/lib/memo";
 import { contrast, textColor } from "@/lib/color";
 import { dragDate, dragDates } from "@/lib/dates";
-import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative } from "@/lib/ops";
+import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative, updateTask } from "@/lib/ops";
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { initiativeStall, stallOf } from "@/lib/stagnation";
 import { exportJson, parseImport } from "@/lib/storage";
@@ -231,5 +231,20 @@ describe("バーのドラッグ", () => {
     expect(dragDate("2027-03-15", -20, "2027-01-01", "2027-06-30")).toBe("2027-02-23");
     expect(dragDate("2027-03-15", 999, "2027-01-01", "2027-06-30")).toBe("2027-06-30");
     expect(dragDate("2027-03-15", -999, "2027-01-01", "2027-06-30")).toBe("2027-01-01");
+  });
+});
+
+describe("子タスクの開始日", () => {
+  it("足すとき・変えるときに入り、無くてもよい。Vol.14 までの控えも取り込める", () => {
+    let data = addTask(buildSeed(NOW), "ini_maestro_beta", "要件の確定", NOW, { start_date: "2027-01-05", due_date: "2027-01-08" }, "t1");
+    data = addTask(data, "ini_maestro_beta", "日付なし", NOW, {}, "t2");
+    expect(data.initiative_tasks.map((t) => [t.start_date, t.due_date])).toEqual([["2027-01-05", "2027-01-08"], [null, null]]);
+    data = updateTask(data, "t2", { start_date: "2027-01-12" }, NOW);
+    expect(data.initiative_tasks[1]).toMatchObject({ start_date: "2027-01-12", due_date: null });
+
+    const old = JSON.parse(exportJson(data));
+    for (const t of old.initiative_tasks) delete t.start_date;
+    const r = parseImport(JSON.stringify(old));
+    expect(r.ok && r.data.initiative_tasks.map((t) => t.start_date)).toEqual([null, null]);
   });
 });
