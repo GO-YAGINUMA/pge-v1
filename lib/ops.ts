@@ -13,8 +13,7 @@ import type {
   PgeData,
   TaskId,
   Todo,
-  WorkStatus,
-} from "@/lib/types";
+  WorkStatus, Reason } from "@/lib/types";
 
 export function newId(prefix: string): string {
   const rand =
@@ -310,4 +309,32 @@ export function ensureMember(data: PgeData, name: string): { data: PgeData; memb
   if (found) return { data, member_id: found.member_id };
   const id = newId("member");
   return { data: addMember(data, name.trim(), "", id), member_id: id };
+}
+
+// ─── 変更理由の選択肢 ─────────────────────────────
+
+export const sortedReasons = (data: PgeData): Reason[] => [...data.reasons].sort((a, b) => a.sort_order - b.sort_order);
+
+export function addReason(data: PgeData, name: string, id = newId("reason")): PgeData {
+  return { ...data, reasons: [...data.reasons, { reason_id: id, name, has_note: false, sort_order: nextOrder(data.reasons) }] };
+}
+
+export function updateReason(data: PgeData, id: string, patch: Partial<Pick<Reason, "name" | "has_note">>): PgeData {
+  return { ...data, reasons: data.reasons.map((r) => (r.reason_id === id ? { ...r, ...patch } : r)) };
+}
+
+export function moveReason(data: PgeData, id: string, dir: -1 | 1): PgeData {
+  const list = sortedReasons(data);
+  const idx = list.findIndex((r) => r.reason_id === id);
+  const [a, b] = [list[idx], list[idx + dir]];
+  if (!a || !b) return data;
+  return {
+    ...data,
+    reasons: data.reasons.map((r) => (r === a ? { ...r, sort_order: b.sort_order } : r === b ? { ...r, sort_order: a.sort_order } : r)),
+  };
+}
+
+/** 選択肢だけを消す。これまでに付けた理由は変更ログに残る */
+export function deleteReason(data: PgeData, id: string): PgeData {
+  return { ...data, reasons: data.reasons.filter((r) => r.reason_id !== id) };
 }

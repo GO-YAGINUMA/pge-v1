@@ -12,16 +12,21 @@ import {
   addCategory,
   addLane,
   addMember,
+  addReason,
   categoryInUse,
   deleteCategory,
   deleteLane,
   deleteMember,
+  deleteReason,
   laneInUse,
   memberInUse,
   moveLane,
+  moveReason,
+  sortedReasons,
   updateCategory,
   updateLane,
   updateMember,
+  updateReason,
 } from "@/lib/ops";
 import { buildSeed } from "@/lib/seed";
 import { exportJson, parseImport } from "@/lib/storage";
@@ -37,7 +42,7 @@ export function SettingsView() {
     <div className="mx-auto max-w-4xl space-y-6 px-6 py-5">
       <div>
         <h1 className="text-lg font-bold">設定・マスタ管理</h1>
-        <p className="text-[12px] text-ink-muted">カテゴリー・レーン・メンバー・滞留の判定ルールの編集と、データの書き出し・取り込み</p>
+        <p className="text-[12px] text-ink-muted">カテゴリー・レーン・メンバー・滞留の判定ルール・変更理由の編集と、データの書き出し・取り込み</p>
       </div>
 
       <Card>
@@ -150,6 +155,36 @@ export function SettingsView() {
       </Card>
 
       <StallRuleCard key={JSON.stringify(data.stall_rule)} />
+
+      <Card>
+        <SectionTitle>変更理由の選択肢</SectionTitle>
+        <p className="mb-3 text-[11px] text-ink-muted">
+          日付の変更・「保留」への変更・削除をしたときに、画面の下に出るドロップダウンの中身です（全カテゴリー共通）。名前を変えたり消したりしても、これまでに付けた理由は変更ログにそのまま残ります。
+        </p>
+        <ul className="space-y-1">
+          {sortedReasons(data).map((r, i, arr) => (
+            <li key={r.reason_id} className="flex items-center gap-2">
+              <CommitInput ariaLabel="変更理由" className="input-sm w-72" value={r.name} onCommit={(v) => v.trim() && update((d) => updateReason(d, r.reason_id, { name: v.trim() }))} />
+              <label className="flex items-center gap-1 whitespace-nowrap text-[11px] text-ink-muted">
+                <input type="checkbox" checked={r.has_note} onChange={(e) => update((d) => updateReason(d, r.reason_id, { has_note: e.target.checked }))} />
+                一言の欄を出す
+              </label>
+              <Button size="sm" variant="plain" disabled={i === 0} title="上へ" onClick={() => update((d) => moveReason(d, r.reason_id, -1))}>
+                <ChevronUp size={13} />
+              </Button>
+              <Button size="sm" variant="plain" disabled={i === arr.length - 1} title="下へ" onClick={() => update((d) => moveReason(d, r.reason_id, 1))}>
+                <ChevronDown size={13} />
+              </Button>
+              <Button size="sm" variant="plain" title="削除" onClick={() => window.confirm(`選択肢「${r.name}」を削除しますか？`) && update((d) => deleteReason(d, r.reason_id))}>
+                <Trash2 size={12} />
+              </Button>
+            </li>
+          ))}
+          <li>
+            <InlineAdd placeholder="＋ 理由を追加" onAdd={(name) => update((d) => addReason(d, name))} />
+          </li>
+        </ul>
+      </Card>
 
       <DataCard
         data={data}

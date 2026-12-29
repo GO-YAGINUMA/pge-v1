@@ -140,6 +140,15 @@ export interface Todo {
   updated_at: string;
 }
 
+/** 変更理由の選択肢（`reasons`）。設定の画面で変える。付けた理由は、そのときの名前で記録に残る */
+export interface Reason {
+  reason_id: string;
+  name: string;
+  /** 選んだときに、一言書く欄を出す（「その他」など） */
+  has_note: boolean;
+  sort_order: number;
+}
+
 /** 期限を過ぎたときの扱い。none は滞留の判定に使わない */
 export type OverdueLevel = "stalled" | "slowing" | "none";
 
@@ -162,6 +171,7 @@ export interface PgeData {
   initiative_tasks: InitiativeTask[];
   milestones: Milestone[];
   todos: Todo[];
+  reasons: Reason[];
   /** 自分（見ている人）。メモからの一括更新で作るもののボール保持者の既定 */
   me_member_id: MemberId | null;
   stall_rule: StallRule;

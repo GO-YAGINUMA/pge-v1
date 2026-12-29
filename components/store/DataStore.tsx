@@ -10,8 +10,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, u
 import { FirstRun } from "@/components/store/FirstRun";
 import { Button, EditableContext, cx } from "@/components/ui";
 import { todayJst } from "@/lib/dates";
-import { remote } from "@/lib/storage";
-import { SyncStore, type SyncState } from "@/lib/sync";
+import { remote, saveReason } from "@/lib/storage";
+import { SyncStore, type SavedListener, type SyncState } from "@/lib/sync";
 import type { PgeData } from "@/lib/types";
 
 /** ブラウザの中の入れ物（1つだけ） */
@@ -45,6 +45,12 @@ interface StoreValue {
   /** 画面の下のお知らせ。undo を渡すと「元に戻す」を付ける */
   notify: (text: string, undo?: () => void) => void;
   status: "saved" | "saving" | "offline" | "unsaved";
+  /** 1回保存するたびに呼ぶ。返り値で解除 */
+  onSaved: (listener: SavedListener) => () => void;
+  /** 変更ログに理由を付ける（null なら外す）。失敗したら理由を返す */
+  setReason: (logIds: number[], reason: string | null, note?: string) => Promise<string | null>;
+  /** 理由を付けるたびに増える（変更ログの読み直しに使う） */
+  reasonStamp: number;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -62,7 +68,7 @@ interface Toast {
 }
 let toastSeq = 0;
 
-export function DataStoreProvider({ children }: { children: ReactNode }) {
+export function DataStoreProvider({ children, dock }: { children: ReactNode; /** 画面の下、お知らせの上に出すもの */ dock?: ReactNode }) {
   const { data, phase, offline, saving, saveError } = useSyncExternalStore(store.subscribe, store.getState, () => SERVER_STATE);
   const today = useSyncExternalStore(subscribeClock, () => todayJst(), () => "");
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -81,6 +87,17 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
     },
     [notify],
   );
+
+  const [reasonStamp, setReasonStamp] = useState(0);
+  const setReason = useCallback(async (logIds: number[], reason: string | null, note = "") => {
+    try {
+      await saveReason(logIds, reason, note);
+      setReasonStamp((n) => n + 1);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "変更理由を保存できませんでした";
+    }
+  }, []);
 
   // 開いたとき・画面に戻ったとき・つながったときに読み直す
   useEffect(() => {
@@ -117,8 +134,8 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
 
   const status = saveError ? "unsaved" : offline ? "offline" : saving ? "saving" : "saved";
   const value = useMemo(
-    () => (data && today ? { data, today, update, replace: store.replace, refresh: store.refresh, notify, status } as const : null),
-    [data, today, update, notify, status],
+    () => (data && today ? { data, today, update, replace: store.replace, refresh: store.refresh, notify, status, onSaved: store.onSaved, setReason, reasonStamp } as const : null),
+    [data, today, update, notify, status, setReason, reasonStamp],
   );
 
   if (phase === "load_failed") {
@@ -175,6 +192,7 @@ export function DataStoreProvider({ children }: { children: ReactNode }) {
         </div>
       )}
       <div className={cx("pointer-events-none fixed left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2", blocked ? "bottom-40" : "bottom-5")}>
+        {dock}
         {toasts.map((t) => (
           <div key={t.id} role="status" className="rounded-full bg-ink px-4 py-2 text-sm text-white shadow-lg">
             {t.text}

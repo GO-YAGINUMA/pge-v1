@@ -1,7 +1,9 @@
 "use client";
 
+import { ReasonPicker } from "@/components/changes/ReasonPicker";
 import { cx } from "@/components/ui";
 import { describeLog, fmtLogTime, type ChangeLog, type FieldChange } from "@/lib/change-log";
+import { needsReason } from "@/lib/reasons";
 
 /** 変更ログの1行：いつ・何を・どう変えたか */
 export function LogRow({ log, today, project, onOpen }: { log: ChangeLog; today: string; /** 「新しい順」のときだけ出す親の名前 */ project?: string; onOpen?: () => void }) {
@@ -25,6 +27,12 @@ export function LogRow({ log, today, project, onOpen }: { log: ChangeLog; today:
         {t.fields.map((f) => (
           <Change key={f.label} f={f} />
         ))}
+        {(needsReason(log) || log.reason) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-ink-muted">理由</span>
+            <ReasonPicker key={`${log.reason} ${log.reason_note}`} logIds={[log.log_id]} reason={log.reason} note={log.reason_note ?? ""} quiet />
+          </div>
+        )}
       </div>
     </li>
   );

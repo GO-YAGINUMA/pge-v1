@@ -6,6 +6,7 @@
 import type { ChangeLog } from "@/lib/change-log";
 import { wholeData, type ChangeSet } from "@/lib/changes";
 import { isValidDate, nowJst } from "@/lib/dates";
+import { DEFAULT_REASONS } from "@/lib/reasons";
 import { toStallRule } from "@/lib/stagnation";
 import { SyncError, type Transport } from "@/lib/sync";
 import { SCHEMA_VERSION, WORK_STATUSES, type PgeData } from "@/lib/types";
@@ -40,6 +41,11 @@ export function loadLogs(q: { initiativeId?: string; before?: number; limit: num
   if (q.initiativeId) p.set("initiative", q.initiativeId);
   if (q.before) p.set("before", String(q.before));
   return request(undefined, `/api/logs?${p}`);
+}
+
+/** 変更ログに理由を付ける。reason が null なら外す */
+export async function saveReason(log_ids: number[], reason: string | null, note: string): Promise<void> {
+  await request({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ log_ids, reason, note }) }, "/api/logs");
 }
 
 /** Supabase へ移す前に、このブラウザへ保存していたデータ。予備として残してあり、読むだけで書き換えない */
@@ -108,7 +114,9 @@ export function parseImport(text: string): ImportResult {
   // Vol.16 までの控えには「今日」がない
   const taskIds = new Set(data.initiative_tasks.map((t) => t.task_id));
   const todos = (isArr(data.todos) ? data.todos : []).filter((t) => isStr(t.todo_id) && isValidDate(t.added_on) && (!t.task_id || taskIds.has(t.task_id)));
-  return { ok: true, data: { ...data, todos, me_member_id: data.me_member_id ?? null, stall_rule: toStallRule(data.stall_rule) } };
+  // Vol.17 までの控えには変更理由の選択肢がない
+  const reasons = isArr(data.reasons) ? data.reasons.filter((r) => isStr(r.reason_id) && isStr(r.name)) : [...DEFAULT_REASONS];
+  return { ok: true, data: { ...data, todos, reasons, me_member_id: data.me_member_id ?? null, stall_rule: toStallRule(data.stall_rule) } };
 }
 
 // ─── メモの窓（書きかけのメモと、窓の位置・大きさ） ─────────────────────────────

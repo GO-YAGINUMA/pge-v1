@@ -6,7 +6,7 @@ const data = buildSeed("2026-12-29T10:00:00+09:00");
 let seq = 100;
 const log = (p: Partial<ChangeLog>): ChangeLog => ({
   log_id: seq--, at: "2026-12-29T14:05:00+09:00", action: "update", table_name: "initiatives", row_id: "ini_maestro_beta", title: "ベータ版",
-  initiative_id: "ini_maestro_beta", initiative_title: "ベータ版", category_id: CATEGORY.maestro, before: null, after: null, names: {}, ...p,
+  initiative_id: "ini_maestro_beta", initiative_title: "ベータ版", category_id: CATEGORY.maestro, before: null, after: null, names: {}, reason: null, reason_note: null, ...p,
 });
 
 describe("変更ログ", () => {
@@ -35,7 +35,7 @@ describe("変更ログ", () => {
       log({ table_name: "members", initiative_id: null, initiative_title: null }),
     ], data);
     expect(g.map((x) => [x.title, x.logs.length, x.deleted])).toEqual([
-      ["年明け開発実装・ベータ版構築", 2, false], ["消した案件", 1, true], ["マイルストーン", 1, false], ["設定（カテゴリー・レーン・メンバー・判定ルール）", 1, false],
+      ["年明け開発実装・ベータ版構築", 2, false], ["消した案件", 1, true], ["マイルストーン", 1, false], ["設定（カテゴリー・レーン・メンバー・判定ルール・変更理由）", 1, false],
     ]);
   });
   it("プロジェクトと一緒に消えたタスクは省き、別のときに消したタスクは残す", () => {

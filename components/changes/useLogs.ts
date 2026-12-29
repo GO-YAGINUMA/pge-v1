@@ -15,7 +15,7 @@ interface LogsState {
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : "変更ログを読み込めませんでした");
 
 export function useLogs(pageSize: number, initiativeId?: string) {
-  const { data, status } = useStore();
+  const { data, status, reasonStamp } = useStore();
   const [state, setState] = useState<LogsState>({ logs: null, more: false, error: null });
   const [limit, setLimit] = useState(pageSize);
   const savedAt = data.saved_at;
@@ -30,7 +30,7 @@ export function useLogs(pageSize: number, initiativeId?: string) {
     return () => {
       live = false;
     };
-  }, [initiativeId, limit, savedAt, status]);
+  }, [initiativeId, limit, savedAt, status, reasonStamp]);
 
   /** さらに前の変更も読む（1度に読めるのは 1000件まで。それより前は続きとして足す） */
   const loadMore = useCallback(async () => {

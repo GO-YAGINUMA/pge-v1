@@ -28,6 +28,7 @@ export const TABLES = {
     id: "todo_id",
     columns: ["todo_id", "member_id", "task_id", "title", "added_on", "done_on", "sort_order", "created_at", "updated_at"],
   },
+  reasons: { id: "reason_id", columns: ["reason_id", "name", "has_note", "sort_order"] },
 } as const;
 
 export type TableName = keyof typeof TABLES;
@@ -44,7 +45,7 @@ export interface ChangeSet {
 }
 
 /** 手で直した JSON などで抜けていても、保存先が受け取れる形にする */
-const DEFAULTS: Row = { description: "", code: "", affiliation: "", note: "", sort_order: 0, collaborator_category_ids: [] };
+const DEFAULTS: Row = { description: "", code: "", affiliation: "", note: "", has_note: false, sort_order: 0, collaborator_category_ids: [] };
 
 function pick(row: Row, columns: readonly string[]): Row {
   return Object.fromEntries(columns.map((c) => [c, row[c] ?? DEFAULTS[c] ?? null]));

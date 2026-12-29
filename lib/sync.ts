@@ -35,6 +35,8 @@ export interface SyncState {
   saveError: string | null;
 }
 
+export type SavedListener = (at: string, changes: ChangeSet) => void;
+
 const asSyncError = (e: unknown) => (e instanceof SyncError ? e : new SyncError("予期しないエラーが起きました", "server"));
 
 export class SyncStore {
@@ -44,7 +46,17 @@ export class SyncStore {
   private loading: Promise<void> | null = null;
   private listeners = new Set<() => void>();
 
+  private savedListeners = new Set<SavedListener>();
+
   constructor(private readonly transport: Transport) {}
+
+  /** 1回保存するたびに、保存先の日時と、変わった分を知らせる（変更理由を聞くため） */
+  onSaved = (listener: SavedListener) => {
+    this.savedListeners.add(listener);
+    return () => {
+      this.savedListeners.delete(listener);
+    };
+  };
 
   getState = (): SyncState => this.state;
 
@@ -117,8 +129,9 @@ export class SyncStore {
       while (this.dirty) {
         const target = this.state.data!;
         const changes = diffData(this.saved!, target);
-        if (!isEmptyChange(changes)) await this.transport.save(changes);
+        const at = isEmptyChange(changes) ? null : await this.transport.save(changes);
         this.saved = target;
+        if (at) this.savedListeners.forEach((l) => l(at, changes));
       }
       this.set({ saving: false, saveError: null, offline: null });
     } catch (e) {

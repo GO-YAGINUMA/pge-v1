@@ -27,6 +27,9 @@ export interface ChangeLog {
   after: Row | null;
   /** before・after に出てくる ID の、そのときの名前 */
   names: Record<string, string>;
+  /** 変更理由（付けていなければ null）と、添えた一言 */
+  reason: string | null;
+  reason_note: string | null;
 }
 
 const FIELD_LABEL: Record<string, string> = {
@@ -52,6 +55,7 @@ const FIELD_LABEL: Record<string, string> = {
   slowing_days: "🟡 鈍化",
   stalled_days: "🔴 頓挫リスク",
   overdue_level: "期限を過ぎたとき",
+  has_note: "一言の欄",
 };
 const FIELD_ORDER = Object.keys(FIELD_LABEL);
 
@@ -67,11 +71,13 @@ const TABLE_LABEL: Record<TableName, string> = {
   categories: "カテゴリー",
   lanes: "レーン",
   members: "メンバー",
+  reasons: "変更理由の選択肢",
 };
 
 function valueText(key: string, v: unknown, names: Record<string, string>, long: boolean): string {
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) return key === "ball_holder_id" ? "未設定" : "なし";
   if (Array.isArray(v)) return v.map((x) => names[String(x)] ?? "（不明）").join("・");
+  if (typeof v === "boolean") return v ? "あり" : "なし";
   const s = String(v);
   if (key === "slowing_days" || key === "stalled_days") return `${s}営業日`;
   if (key === "overdue_level") return OVERDUE_LABEL[s as OverdueLevel] ?? s;
@@ -155,7 +161,7 @@ export interface LogGroup {
 export function groupLogs(logs: readonly ChangeLog[], data: PgeData): LogGroup[] {
   const groups = new Map<string, LogGroup>();
   for (const l of logs) {
-    const fixed = l.table_name === "milestones" ? "マイルストーン" : l.table_name === "all" ? "データの入れ替え" : "設定（カテゴリー・レーン・メンバー・判定ルール）";
+    const fixed = l.table_name === "milestones" ? "マイルストーン" : l.table_name === "all" ? "データの入れ替え" : "設定（カテゴリー・レーン・メンバー・判定ルール・変更理由）";
     const key = l.initiative_id ?? fixed;
     let g = groups.get(key);
     if (!g) {

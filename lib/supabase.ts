@@ -66,8 +66,8 @@ const toJst = (s: string) => nowJst(new Date(s));
 
 export async function loadFromDb(): Promise<PgeData> {
   const d = (await rpc("pge_load", {})) as Omit<PgeData, "schema_version">;
-  // 「今日」の保存先がまだ無い版だと、書いても黙って捨てられる。読めない扱いにして気づけるようにする
-  if (!d.todos) throw new DbError("保存先の準備がまだです。Supabase の SQL Editor で supabase/schema.sql を実行してください", 503);
+  // 「今日」や変更理由の保存先がまだ無い版だと、書いても黙って捨てられる。読めない扱いにして気づけるようにする
+  if (!d.todos || !d.reasons) throw new DbError("保存先の準備がまだです。Supabase の SQL Editor で supabase/schema.sql を実行してください", 503);
   const stamp = <T extends { created_at: string; updated_at: string }>(r: T): T => ({ ...r, created_at: toJst(r.created_at), updated_at: toJst(r.updated_at) });
   const cats = new Set(d.categories.map((c) => c.category_id));
   return {
@@ -79,6 +79,7 @@ export async function loadFromDb(): Promise<PgeData> {
     initiative_tasks: d.initiative_tasks.map(stamp),
     milestones: d.milestones.map(stamp),
     todos: d.todos.map(stamp),
+    reasons: d.reasons,
     me_member_id: d.me_member_id,
     stall_rule: toStallRule(d.stall_rule),
     saved_at: toJst(d.saved_at),
@@ -93,4 +94,9 @@ export async function applyToDb(changes: ChangeSet & { replace?: boolean; expect
 export async function loadLogsFromDb(q: { initiative_id: string | null; before: number | null; limit: number }): Promise<{ logs: ChangeLog[]; more: boolean }> {
   const rows = (await rpc("pge_logs", { p_initiative_id: q.initiative_id, p_before: q.before, p_limit: q.limit + 1 })) as ChangeLog[];
   return { logs: rows.slice(0, q.limit).map((l) => ({ ...l, at: toJst(l.at) })), more: rows.length > q.limit };
+}
+
+/** 変更ログに理由を付ける。reason が null なら外す */
+export async function setReasonInDb(q: { log_ids: number[]; reason: string | null; note: string }): Promise<void> {
+  await rpc("pge_set_reason", { p_log_ids: q.log_ids, p_reason: q.reason, p_note: q.note });
 }

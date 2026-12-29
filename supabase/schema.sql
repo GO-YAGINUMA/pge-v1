@@ -119,6 +119,30 @@ create table if not exists public.change_logs (
   -- before・after に出てくる ID の、そのときの名前
   names jsonb not null default '{}'
 );
+-- Vol.18 で足した表（変更理由の選択肢。設定の画面で変える）
+create table if not exists public.reasons (
+  reason_id text primary key,
+  name text not null,
+  has_note boolean not null default false,
+  sort_order integer not null
+);
+-- はじめの9つ。1つでも入っていれば何もしない（消した選択肢を、もう一度実行しても戻さないため）
+insert into public.reasons (reason_id, name, has_note, sort_order)
+  select 'reason_' || v.n, v.name, v.n = 9, v.n from (values
+    (1, '優先順位が変わった'), (2, '前の作業が遅れている'), (3, '確認・承認を待っている'),
+    (4, '社外（取引先・制作会社など）の都合'), (5, '人手・時間が足りない'), (6, '作業の範囲や内容が変わった'),
+    (7, '見積もりが甘かった'), (8, '予定より早く進んだ'), (9, 'その他')
+  ) v (n, name) where not exists (select 1 from public.reasons);
+
+-- Vol.18 で足した表（変更ログの1行ごとに付けた理由。変更ログそのものは書き換えない）
+-- 選択肢の名前を後で変えても過去の記録が変わらないように、そのときの名前を入れる
+create table if not exists public.change_reasons (
+  log_id bigint primary key references public.change_logs,
+  reason text not null,
+  note text not null default '',
+  updated_at timestamptz not null default now()
+);
+
 create index if not exists change_logs_initiative_id_idx on public.change_logs (initiative_id, log_id desc);
 
 -- ─── 全部を一度に読む ─────────────────────────────
@@ -133,6 +157,7 @@ language sql stable set search_path = '' as $$
     'initiative_tasks', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.task_id), '[]') from public.initiative_tasks t),
     'milestones', (select coalesce(jsonb_agg(to_jsonb(t) order by t.date, t.milestone_id), '[]') from public.milestones t),
     'todos', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.todo_id), '[]') from public.todos t),
+    'reasons', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.reason_id), '[]') from public.reasons t),
     'me_member_id', (select me_member_id from public.app_settings where id = 1),
     'stall_rule', (select jsonb_build_object('slowing_days', slowing_days, 'stalled_days', stalled_days, 'overdue_level', overdue_level) from public.app_settings where id = 1),
     'saved_at', (select saved_at from public.app_settings where id = 1)
@@ -201,17 +226,37 @@ create or replace trigger pge_log after insert or update or delete on public.ini
   for each row execute function public.pge_log_change('task_id');
 create or replace trigger pge_log after insert or update or delete on public.milestones
   for each row execute function public.pge_log_change('milestone_id');
+create or replace trigger pge_log after insert or update or delete on public.reasons
+  for each row execute function public.pge_log_change('reason_id');
 
 -- 新しい順に p_limit 件。p_before はその log_id より前、p_initiative_id はそのプロジェクト（中のタスクも含む）だけ
 create or replace function public.pge_logs(p_initiative_id text default null, p_before bigint default null, p_limit integer default 200) returns jsonb
 language sql stable set search_path = '' as $$
   select coalesce(jsonb_agg(
-    case when l.action = 'replace' then to_jsonb(l) - 'before' else to_jsonb(l) end order by l.log_id desc), '[]')
+    case when l.action = 'replace' then to_jsonb(l) - 'before' else to_jsonb(l) end
+      || jsonb_build_object('reason', c.reason, 'reason_note', c.note) order by l.log_id desc), '[]')
   from (
     select * from public.change_logs
     where (p_initiative_id is null or initiative_id = p_initiative_id) and (p_before is null or log_id < p_before)
     order by log_id desc limit least(greatest(p_limit, 1), 1001)
-  ) l;
+  ) l left join public.change_reasons c on c.log_id = l.log_id;
+$$;
+
+-- 変更ログに理由を付ける（p_reason が null なら外す）
+create or replace function public.pge_set_reason(p_log_ids bigint[], p_reason text, p_note text default '') returns integer
+language plpgsql set search_path = '' as $$
+declare v_count integer;
+begin
+  if p_reason is null then
+    delete from public.change_reasons where log_id = any (p_log_ids);
+  else
+    insert into public.change_reasons (log_id, reason, note)
+      select l.log_id, p_reason, coalesce(p_note, '') from public.change_logs l where l.log_id = any (p_log_ids)
+      on conflict (log_id) do update set reason = excluded.reason, note = excluded.note, updated_at = now();
+  end if;
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
 $$;
 
 -- ─── 変わった分だけをまとめて書く（途中で失敗したら、全部なかったことになる） ───────────
@@ -253,6 +298,7 @@ begin
     delete from public.lanes where lane_id is not null;
     delete from public.categories where category_id is not null;
     delete from public.members where member_id is not null;
+    if u ? 'reasons' then delete from public.reasons where reason_id is not null; end if;
   end if;
 
   insert into public.categories
@@ -300,6 +346,10 @@ begin
       member_id = excluded.member_id, task_id = excluded.task_id, title = excluded.title, added_on = excluded.added_on,
       done_on = excluded.done_on, sort_order = excluded.sort_order, updated_at = excluded.updated_at;
 
+  insert into public.reasons
+    select * from jsonb_populate_recordset(null::public.reasons, coalesce(u -> 'reasons', '[]'))
+    on conflict (reason_id) do update set name = excluded.name, has_note = excluded.has_note, sort_order = excluded.sort_order;
+
   if p_changes ? 'me_member_id' then
     update public.app_settings set me_member_id = p_changes ->> 'me_member_id' where id = 1;
   end if;
@@ -318,6 +368,7 @@ begin
   end if;
 
   delete from public.todos where todo_id in (select jsonb_array_elements_text(coalesce(d -> 'todos', '[]')));
+  delete from public.reasons where reason_id in (select jsonb_array_elements_text(coalesce(d -> 'reasons', '[]')));
   delete from public.initiative_tasks where task_id in (select jsonb_array_elements_text(coalesce(d -> 'initiative_tasks', '[]')));
   delete from public.milestones where milestone_id in (select jsonb_array_elements_text(coalesce(d -> 'milestones', '[]')));
   delete from public.initiatives where initiative_id in (select jsonb_array_elements_text(coalesce(d -> 'initiatives', '[]')));
@@ -335,7 +386,7 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['categories', 'lanes', 'members', 'initiatives', 'initiative_tasks', 'milestones', 'todos', 'app_settings'] loop
+  foreach t in array array['categories', 'lanes', 'members', 'initiatives', 'initiative_tasks', 'milestones', 'todos', 'reasons', 'change_reasons', 'app_settings'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
     execute format('grant select, insert, update, delete on public.%I to service_role', t);
@@ -350,16 +401,18 @@ grant select, insert on public.change_logs to service_role;
 revoke all on function public.pge_load() from public, anon, authenticated;
 revoke all on function public.pge_apply(jsonb) from public, anon, authenticated;
 revoke all on function public.pge_logs(text, bigint, integer) from public, anon, authenticated;
+revoke all on function public.pge_set_reason(bigint[], text, text) from public, anon, authenticated;
 revoke all on function public.pge_log_change() from public, anon, authenticated;
 grant execute on function public.pge_load() to service_role;
 grant execute on function public.pge_logs(text, bigint, integer) to service_role;
+grant execute on function public.pge_set_reason(bigint[], text, text) to service_role;
 grant execute on function public.pge_apply(jsonb) to service_role;
 
 notify pgrst, 'reload schema';
 
--- 新しい版が入ったかは、2つ目の列で確かめる
+-- 新しい版が入ったかは、2つ目の列（はじめは9件）で確かめる
 select '準備ができました' as result,
-  case when public.pge_load() ? 'todos' then 'あり' else 'なし' end as "「今日」の保存先",
+  (select count(*) from public.reasons) as "変更理由の選択肢の件数",
   (select count(*) from public.todos) as "「今日」の件数",
   (select count(*) from public.initiatives) as "プロジェクトの件数",
   (select count(*) from public.initiative_tasks) as "タスクの件数";

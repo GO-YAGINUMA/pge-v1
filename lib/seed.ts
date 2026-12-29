@@ -2,6 +2,7 @@
  * 初めて開いたときに入れるデータ（2027年1月〜5月）。すべて画面で直したり消したりできる。
  * 設定の「初期データに戻す」でもこれを入れ直す。
  */
+import { DEFAULT_REASONS } from "@/lib/reasons";
 import { DEFAULT_STALL_RULE } from "@/lib/stagnation";
 import { SCHEMA_VERSION, type Initiative, type Milestone, type PgeData } from "@/lib/types";
 
@@ -98,6 +99,7 @@ export function buildSeed(now: string): PgeData {
       ms("ms_maestro_release", "本リリース", "2027-05-15", CATEGORY.maestro),
     ],
     todos: [],
+    reasons: [...DEFAULT_REASONS],
     me_member_id: ME,
     stall_rule: DEFAULT_STALL_RULE,
     saved_at: now,
