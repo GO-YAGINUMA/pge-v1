@@ -86,7 +86,8 @@ export function addTask(
     initiative_id: initiativeId,
     title,
     status: "not_started",
-    ball_holder_id: opts.ball_holder_id ?? parent?.ball_holder_id ?? null,
+    // 書かなければ親と同じ人。null を渡すと未設定にする
+    ball_holder_id: opts.ball_holder_id === undefined ? (parent?.ball_holder_id ?? null) : opts.ball_holder_id,
     start_date: opts.start_date ?? null,
     due_date: opts.due_date ?? null,
     sort_order: nextOrder(siblings),

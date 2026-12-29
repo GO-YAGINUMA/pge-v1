@@ -2,7 +2,7 @@
  * データの「変わった分」を1件（1行）ごとに取り出す。保存先にはこの差分だけを送るので、
  * 2か所で別々の件を変えても両方残る（同じ1件なら後から保存したほうが残る）。
  */
-import type { PgeData } from "@/lib/types";
+import type { PgeData, StallRule } from "@/lib/types";
 
 /** 表ごとの ID の列と、送る列（supabase/schema.sql と同じ名前） */
 export const TABLES = {
@@ -36,6 +36,7 @@ export interface ChangeSet {
   deletes: Partial<Record<TableName, string[]>>;
   /** 変わったときだけ入れる */
   me_member_id?: string | null;
+  stall_rule?: StallRule;
 }
 
 /** 手で直した JSON などで抜けていても、保存先が受け取れる形にする */
@@ -65,16 +66,17 @@ export function diffData(from: PgeData, to: PgeData): ChangeSet {
     if (before.size) cs.deletes[table] = [...before.keys()];
   }
   if ((from.me_member_id ?? null) !== (to.me_member_id ?? null)) cs.me_member_id = to.me_member_id ?? null;
+  if (JSON.stringify(from.stall_rule) !== JSON.stringify(to.stall_rule)) cs.stall_rule = to.stall_rule;
   return cs;
 }
 
 export function isEmptyChange(cs: ChangeSet): boolean {
-  return !Object.keys(cs.upserts).length && !Object.keys(cs.deletes).length && cs.me_member_id === undefined;
+  return !Object.keys(cs.upserts).length && !Object.keys(cs.deletes).length && cs.me_member_id === undefined && cs.stall_rule === undefined;
 }
 
 /** 全部を入れ替えるとき（取り込み・初期化）に送る形 */
 export function wholeData(data: PgeData): ChangeSet {
   const upserts: ChangeSet["upserts"] = {};
   for (const table of TABLE_NAMES) upserts[table] = rowsOf(data, table).map((r) => pick(r, TABLES[table].columns));
-  return { upserts, deletes: {}, me_member_id: data.me_member_id ?? null };
+  return { upserts, deletes: {}, me_member_id: data.me_member_id ?? null, stall_rule: data.stall_rule };
 }

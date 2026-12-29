@@ -35,7 +35,7 @@ describe("変更ログ", () => {
       log({ table_name: "members", initiative_id: null, initiative_title: null }),
     ], data);
     expect(g.map((x) => [x.title, x.logs.length, x.deleted])).toEqual([
-      ["年明け開発実装・ベータ版構築", 2, false], ["消した案件", 1, true], ["マイルストーン", 1, false], ["設定（カテゴリー・レーン・メンバー）", 1, false],
+      ["年明け開発実装・ベータ版構築", 2, false], ["消した案件", 1, true], ["マイルストーン", 1, false], ["設定（カテゴリー・レーン・メンバー・判定ルール）", 1, false],
     ]);
   });
   it("プロジェクトと一緒に消えたタスクは省き、別のときに消したタスクは残す", () => {

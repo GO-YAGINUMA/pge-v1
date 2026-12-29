@@ -4,7 +4,8 @@
  */
 import type { TableName } from "@/lib/changes";
 import { fmtDate, fmtShort, isValidDate } from "@/lib/dates";
-import { WORK_STATUS_LABEL, type PgeData, type WorkStatus } from "@/lib/types";
+import { OVERDUE_LABEL } from "@/lib/stagnation";
+import { WORK_STATUS_LABEL, type OverdueLevel, type PgeData, type WorkStatus } from "@/lib/types";
 import { initiativeInTab, type TabId } from "@/lib/view";
 
 type Row = Record<string, unknown>;
@@ -15,7 +16,7 @@ export interface ChangeLog {
   /** 日本時間 */
   at: string;
   action: "insert" | "update" | "delete" | "replace";
-  table_name: TableName | "all";
+  table_name: TableName | "all" | "stall_rule";
   row_id: string | null;
   title: string;
   initiative_id: string | null;
@@ -48,6 +49,9 @@ const FIELD_LABEL: Record<string, string> = {
   code: "記号",
   affiliation: "所属",
   initiative_id: "親プロジェクト",
+  slowing_days: "🟡 鈍化",
+  stalled_days: "🔴 頓挫リスク",
+  overdue_level: "期限を過ぎたとき",
 };
 const FIELD_ORDER = Object.keys(FIELD_LABEL);
 
@@ -67,6 +71,8 @@ function valueText(key: string, v: unknown, names: Record<string, string>, long:
   if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) return key === "ball_holder_id" ? "未設定" : "なし";
   if (Array.isArray(v)) return v.map((x) => names[String(x)] ?? "（不明）").join("・");
   const s = String(v);
+  if (key === "slowing_days" || key === "stalled_days") return `${s}営業日`;
+  if (key === "overdue_level") return OVERDUE_LABEL[s as OverdueLevel] ?? s;
   if (key === "status") return WORK_STATUS_LABEL[s as WorkStatus] ?? s;
   if (isValidDate(s)) return long ? fmtDate(s) : fmtShort(s);
   if (key.endsWith("_id")) return names[s] ?? "（不明）";
@@ -98,7 +104,7 @@ export function describeLog(log: ChangeLog): LogText {
     };
   }
   const isProject = log.table_name === "initiatives";
-  const target = isProject ? null : `${TABLE_LABEL[log.table_name]}「${log.title}」`;
+  const target = isProject ? null : log.table_name === "stall_rule" ? log.title : `${TABLE_LABEL[log.table_name]}「${log.title}」`;
   if (log.action !== "update") {
     const row = log.after ?? log.before ?? {};
     const parts = SUMMARY_FIELDS.filter((k) => row[k]).map((k) => `${FIELD_LABEL[k]} ${valueText(k, row[k], log.names, false)}`);
@@ -147,7 +153,7 @@ export interface LogGroup {
 export function groupLogs(logs: readonly ChangeLog[], data: PgeData): LogGroup[] {
   const groups = new Map<string, LogGroup>();
   for (const l of logs) {
-    const fixed = l.table_name === "milestones" ? "マイルストーン" : l.table_name === "all" ? "データの入れ替え" : "設定（カテゴリー・レーン・メンバー）";
+    const fixed = l.table_name === "milestones" ? "マイルストーン" : l.table_name === "all" ? "データの入れ替え" : "設定（カテゴリー・レーン・メンバー・判定ルール）";
     const key = l.initiative_id ?? fixed;
     let g = groups.get(key);
     if (!g) {

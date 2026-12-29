@@ -1,10 +1,13 @@
 /**
- * POST /api/memo-parse  { memo, context } → { engine, items, warning? }
+ * POST /api/memo-parse  { memo, context } → { engine, items, skipped, warning? }
  * API キーがあれば LLM、無いか失敗したら簡易パース（lib/memo.ts）。
  * データはブラウザにあるので、照合に使う既存データ（context）も画面から送ってもらう。保存はしない。
  */
-import { parseMemoFallback, sanitizePlan, type MemoContext, type MemoEngine, type MemoPlanItem } from "@/lib/memo";
+import { parseMemoFallback, sanitizePlan, sanitizeSkipped, type MemoContext, type MemoEngine, type MemoPlanItem, type MemoSkipped } from "@/lib/memo";
 import { availableProvider, buildPrompt, callLlm } from "@/lib/llm";
+
+/** AI の返事を待てる長さ（秒） */
+export const maxDuration = 60;
 
 const MAX_MEMO = 8_000;
 
@@ -17,30 +20,33 @@ export async function POST(request: Request) {
   }
   const memo = typeof body.memo === "string" ? body.memo.slice(0, MAX_MEMO) : "";
   const ctx = body.context as MemoContext | undefined;
-  if (!memo.trim() || !ctx || !Array.isArray(ctx.categories) || !Array.isArray(ctx.lanes) || !Array.isArray(ctx.existing) || typeof ctx.today !== "string") {
+  if (!memo.trim() || !ctx || !Array.isArray(ctx.categories) || !Array.isArray(ctx.lanes) || !Array.isArray(ctx.existing) || !Array.isArray(ctx.members) || typeof ctx.today !== "string") {
     return Response.json({ error: "メモか照合用のデータがありません" }, { status: 400 });
   }
 
   const provider = availableProvider();
   let engine: MemoEngine = "fallback";
   let items: MemoPlanItem[] = [];
+  let skipped: MemoSkipped[] = [];
   let warning: string | undefined;
 
   if (provider) {
     try {
-      items = sanitizePlan(await callLlm(provider, buildPrompt(memo, ctx)), ctx);
+      const answer = await callLlm(provider, buildPrompt(memo, ctx));
+      items = sanitizePlan(answer, ctx);
+      skipped = sanitizeSkipped(answer);
+      if (items.length === 0 && skipped.length === 0) throw new Error("1件も読み取れませんでした");
       engine = provider;
-      if (items.length === 0) throw new Error("1件も読み取れませんでした");
     } catch (e) {
-      warning = `AI での整理に失敗したため、簡易パースで読みました（${e instanceof Error ? e.message : "不明なエラー"}）`;
+      warning = `AI で整理できなかったので、簡単な読み取りにしました（${e instanceof Error ? e.message : "不明なエラー"}）`;
       items = [];
+      skipped = [];
     }
   }
-  if (items.length === 0) {
-    engine = "fallback";
+  if (engine === "fallback") {
     items = parseMemoFallback(memo, ctx);
   }
-  return Response.json({ engine, items, warning });
+  return Response.json({ engine, items, skipped, warning });
 }
 
 /** 画面に「AI でつなぐか・簡易パースか」を出すため */

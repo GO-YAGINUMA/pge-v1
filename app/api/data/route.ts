@@ -1,7 +1,7 @@
 /**
  * データの読み書き。ベーシック認証（proxy.ts）の内側にある。
  * GET  → { data }
- * POST { upserts, deletes, me_member_id?, replace?, expect_empty? } → { saved_at }
+ * POST { upserts, deletes, me_member_id?, stall_rule?, replace?, expect_empty? } → { saved_at }
  */
 import type { ChangeSet } from "@/lib/changes";
 import { DbError, applyToDb, loadFromDb } from "@/lib/supabase";

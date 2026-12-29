@@ -119,6 +119,18 @@ export interface Milestone {
   updated_at: string;
 }
 
+/** 期限を過ぎたときの扱い。none は滞留の判定に使わない */
+export type OverdueLevel = "stalled" | "slowing" | "none";
+
+/** 滞留の判定ルール（`app_settings`。設定の画面で変える。全カテゴリー共通） */
+export interface StallRule {
+  /** 🟡鈍化にする営業日数 */
+  slowing_days: number;
+  /** 🔴頓挫リスクにする営業日数（slowing_days より大きい） */
+  stalled_days: number;
+  overdue_level: OverdueLevel;
+}
+
 /** 画面が持ち、JSON で書き出す・取り込む単位 */
 export interface PgeData {
   schema_version: typeof SCHEMA_VERSION;
@@ -130,5 +142,6 @@ export interface PgeData {
   milestones: Milestone[];
   /** 自分（見ている人）。メモからの一括更新で作るもののボール保持者の既定 */
   me_member_id: MemberId | null;
+  stall_rule: StallRule;
   saved_at: string;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 設定・マスタ管理（/settings）：カテゴリー・レーン・メンバーの編集と、JSON の書き出し・取り込み。
+ * 設定・マスタ管理（/settings）：カテゴリー・レーン・メンバー・滞留の判定ルールの編集と、JSON の書き出し・取り込み。
  */
 import { ChevronDown, ChevronUp, Download, RotateCcw, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -25,8 +25,9 @@ import {
 } from "@/lib/ops";
 import { buildSeed } from "@/lib/seed";
 import { exportJson, parseImport } from "@/lib/storage";
-import type { PgeData } from "@/lib/types";
-import { lanesOf, sortedCategories } from "@/lib/view";
+import { DEFAULT_STALL_RULE, OVERDUE_LABEL, OVERDUE_LEVELS, stallRuleError } from "@/lib/stagnation";
+import type { OverdueLevel, PgeData, StallRule } from "@/lib/types";
+import { countAlerts, lanesOf, sortedCategories } from "@/lib/view";
 
 export function SettingsView() {
   const { data, update, replace, notify } = useStore();
@@ -36,7 +37,7 @@ export function SettingsView() {
     <div className="mx-auto max-w-4xl space-y-6 px-6 py-5">
       <div>
         <h1 className="text-lg font-bold">設定・マスタ管理</h1>
-        <p className="text-[12px] text-ink-muted">カテゴリー・レーン・メンバーの編集と、データの書き出し・取り込み</p>
+        <p className="text-[12px] text-ink-muted">カテゴリー・レーン・メンバー・滞留の判定ルールの編集と、データの書き出し・取り込み</p>
       </div>
 
       <Card>
@@ -148,6 +149,8 @@ export function SettingsView() {
         </ul>
       </Card>
 
+      <StallRuleCard key={JSON.stringify(data.stall_rule)} />
+
       <DataCard
         data={data}
         onReplace={async (d, msg) => {
@@ -160,7 +163,7 @@ export function SettingsView() {
       <Card>
         <SectionTitle>運用ルール（Phase 0）</SectionTitle>
         <ul className="list-disc space-y-1 pl-5 text-[12px] text-ink-muted">
-          <li>滞留は営業日（土日・祝日・年末年始を除く）で数えます。最終更新から5営業日で🟡鈍化、7営業日か期限超過で🔴頓挫リスク。完了・保留は判定しません。</li>
+          <li>滞留は営業日（土日・祝日・年末年始を除く）で数えます。日数は、上の「滞留の判定ルール」で変えられます。</li>
           <li>顧客の個人情報（氏名・メール・電話番号など）は入力しないでください。</li>
           <li>データは Supabase に保存していて、どの PC・ブラウザでも同じものが見えます。画面に戻ったときに読み直します。同じ1件を2か所で変えたときは、後から保存したほうが残ります。</li>
           <li>つながらないときは見るだけになります。自動の控えは取っていないので、ときどき JSON で書き出してください。</li>
@@ -187,6 +190,81 @@ function swapCategory(d: PgeData, id: string, dir: -1 | 1): PgeData {
 
 function Card({ children }: { children: React.ReactNode }) {
   return <section className="rounded-lg border border-line bg-surface p-4">{children}</section>;
+}
+
+/** 滞留の判定ルール。アラートの数が一度に変わるので、件数を見てから「保存する」で決める */
+function StallRuleCard() {
+  const { data, today, update, notify } = useStore();
+  const [slowing, setSlowing] = useState(String(data.stall_rule.slowing_days));
+  const [stalled, setStalled] = useState(String(data.stall_rule.stalled_days));
+  const [overdue, setOverdue] = useState<OverdueLevel>(data.stall_rule.overdue_level);
+  const toDays = (s: string) => (s.trim() === "" ? NaN : Number(s));
+  const next: StallRule = { slowing_days: toDays(slowing), stalled_days: toDays(stalled), overdue_level: overdue };
+  const same = (a: StallRule, b: StallRule) => a.slowing_days === b.slowing_days && a.stalled_days === b.stalled_days && a.overdue_level === b.overdue_level;
+  const changed = !same(next, data.stall_rule);
+  const error = stallRuleError(next);
+  const now = countAlerts(data, "all", today);
+  const after = error ? null : countAlerts({ ...data, stall_rule: next }, "all", today);
+  const fill = (r: StallRule) => {
+    setSlowing(String(r.slowing_days));
+    setStalled(String(r.stalled_days));
+    setOverdue(r.overdue_level);
+  };
+
+  return (
+    <Card>
+      <SectionTitle>滞留の判定ルール</SectionTitle>
+      <p className="mb-3 text-[11px] text-ink-muted">
+        最終更新から何営業日たったらアラートを出すかを決めます（全カテゴリー共通）。開始日が来るまでは数えません。完了・保留は判定しません。
+      </p>
+      <div className="space-y-2 text-[12px]">
+        <label className="flex items-center gap-2">
+          <span className="w-36 font-bold">🟡 鈍化</span>
+          <input type="number" min={1} max={60} className="input input-sm w-20 text-right" value={slowing} onChange={(e) => setSlowing(e.target.value)} />
+          営業日以上 更新がないとき
+        </label>
+        <label className="flex items-center gap-2">
+          <span className="w-36 font-bold">🔴 頓挫リスク</span>
+          <input type="number" min={2} max={90} className="input input-sm w-20 text-right" value={stalled} onChange={(e) => setStalled(e.target.value)} />
+          営業日以上 更新がないとき
+        </label>
+        <label className="flex items-center gap-2">
+          <span className="w-36 font-bold">期限を過ぎたとき</span>
+          <select className="input input-sm w-auto" value={overdue} onChange={(e) => setOverdue(e.target.value as OverdueLevel)}>
+            {OVERDUE_LEVELS.map((l) => (
+              <option key={l} value={l}>
+                {OVERDUE_LABEL[l]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          disabled={!changed || !!error}
+          onClick={() => {
+            if (update((d) => ({ ...d, stall_rule: next }))) notify("滞留の判定ルールを変えました");
+          }}
+        >
+          保存する
+        </Button>
+        <Button disabled={same(next, DEFAULT_STALL_RULE)} onClick={() => fill(DEFAULT_STALL_RULE)}>
+          はじめの値に戻す（5日・7日）
+        </Button>
+        {error ? (
+          <span role="alert" className="text-[12px] font-bold text-health-red">{error}</span>
+        ) : (
+          changed &&
+          after && (
+            <span role="status" className="text-[12px]">
+              保存すると：🔴 頓挫リスク {now.stalled} → <b>{after.stalled}</b> 件・🟡 鈍化 {now.slowing} → <b>{after.slowing}</b> 件
+            </span>
+          )
+        )}
+      </div>
+    </Card>
+  );
 }
 
 function InlineAdd({ placeholder, onAdd }: { placeholder: string; onAdd: (name: string) => void }) {

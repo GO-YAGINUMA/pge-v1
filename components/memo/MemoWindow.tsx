@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * ＋ メモから一括更新：雑な箇条書きを書く →「AIで整理する」→ 反映前プレビューで直す →「反映」。
+ * ＋ メモから一括更新：文章や箇条書きを書く →「AIで整理する」→ 反映前プレビューで直す →「反映」。
  * 誤爆を防ぐため、プレビューを見てからでないと反映しない。
  *
  * 画面を止めない「浮かぶ窓」。題名の帯で動かし、辺と角で大きさを変える。後ろの画面はそのまま使える。
@@ -13,18 +13,30 @@ import { useEffect, useState, type KeyboardEvent, type PointerEvent, type ReactN
 import { createPortal } from "react-dom";
 import type { usePipWindow } from "@/components/memo/usePipWindow";
 import { useStore } from "@/components/store/DataStore";
-import { Button, cx } from "@/components/ui";
-import { applyMemoPlan, buildMemoContext, fixLane, parseMemoFallback, reconcilePlan, type MemoEngine, type MemoPlanItem } from "@/lib/memo";
+import { Button, TaskDatesWarning, cx } from "@/components/ui";
+import {
+  SKIP_LABEL,
+  applyMemoPlan,
+  buildMemoContext,
+  fixLane,
+  parseMemoFallback,
+  reconcilePlan,
+  type MemoEngine,
+  type MemoPlanItem,
+  type MemoSkipped,
+  type MemoTaskPlan,
+} from "@/lib/memo";
 import { loadMemo, saveMemo, type MemoWindowState } from "@/lib/storage";
+import type { PgeData } from "@/lib/types";
 import { lanesOf, sortedCategories } from "@/lib/view";
 import { BAR_H, clampRect, defaultRect, resizeRect, type ResizeEdge, type Viewport, type WinRect } from "@/lib/window-rect";
 
-const EXAMPLE = "・マエストロ 5月 展示会●●出展決定\n・マエストロ6月 大阪営業\n・経企 5月中旬〜下旬 福岡出張";
+const EXAMPLE = "来月MAeSTROのデモ動画を作りたい。構成案は1/15までに自分が書いて、撮影は1月下旬。\n\n・マエストロ 5月 展示会●●出展決定\n・経企 5月中旬〜下旬 福岡出張";
 
 const ENGINE_LABEL: Record<MemoEngine, string> = {
   anthropic: "AI（Claude）で整理しました",
   gemini: "AI（Gemini）で整理しました",
-  fallback: "簡易パースで整理しました（API キー未設定）",
+  fallback: "AI を使わない簡単な読み取りです",
 };
 
 /** つかめる辺と角。角は辺より手前に置く */
@@ -50,6 +62,19 @@ function Field({ label, className, children }: { label: string; className?: stri
   );
 }
 
+function HolderSelect({ data, value, empty, onChange }: { data: PgeData; value: string | null; empty: string; onChange: (id: string | null) => void }) {
+  return (
+    <select className="input input-sm" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+      <option value="">{empty}</option>
+      {data.members.map((m) => (
+        <option key={m.member_id} value={m.member_id}>
+          {m.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function MemoWindow({
   win,
   focusOnOpen,
@@ -66,6 +91,9 @@ export function MemoWindow({
   const [memo, setMemoState] = useState(() => loadMemo().text);
   const [rawItems, setItems] = useState<MemoPlanItem[] | null>(null);
   const [engine, setEngine] = useState<MemoEngine | null>(null);
+  const [skipped, setSkipped] = useState<MemoSkipped[]>([]);
+  /** AI の鍵が入っているか。分からないうちは null */
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** 反映した結果。別窓では画面側のお知らせが見えないので、窓の中に出す */
@@ -80,6 +108,19 @@ export function MemoWindow({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  const visible = win.open || !!pip.pip;
+  useEffect(() => {
+    if (!visible) return;
+    let live = true;
+    fetch("/api/memo-parse")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { provider: string | null } | null) => live && j && setAiReady(j.provider !== null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [visible]);
 
   const setMemo = (text: string) => {
     setMemoState(text);
@@ -147,15 +188,17 @@ export function MemoWindow({
         body: JSON.stringify({ memo, context }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as { engine: MemoEngine; items: MemoPlanItem[]; warning?: string };
+      const json = (await res.json()) as { engine: MemoEngine; items: MemoPlanItem[]; skipped?: MemoSkipped[]; warning?: string };
       setItems(json.items);
+      setSkipped(json.skipped ?? []);
       setEngine(json.engine);
       setWarning(json.warning ?? null);
     } catch {
       // サーバーにつながらないときも、手元の簡易パースで続けられるようにする
       setItems(parseMemoFallback(memo, context));
+      setSkipped([]);
       setEngine("fallback");
-      setWarning("サーバーにつながらなかったので、手元の簡易パースで読みました");
+      setWarning("サーバーにつながらなかったので、手元の簡単な読み取りにしました");
     } finally {
       setBusy(false);
     }
@@ -180,6 +223,9 @@ export function MemoWindow({
       }),
     );
 
+  const patchTask = (key: string, taskKey: string, p: Partial<MemoTaskPlan>) =>
+    setItems((cur) => (cur ?? []).map((it) => (it.key === key ? { ...it, tasks: it.tasks.map((t) => (t.key === taskKey ? { ...t, ...p } : t)) } : it)));
+
   const apply = () => {
     if (!items) return;
     // 件数はいまのデータで数えておく（反映そのものは update の中で行う）
@@ -189,12 +235,12 @@ export function MemoWindow({
       return;
     }
     // 反映しなかった行はメモに残す。窓は開いたままにして、続けて書けるようにする
-    const rest = items.filter((i) => !i.include).map((i) => i.source_line);
+    const rest = [...new Set([...items.filter((i) => !i.include).map((i) => i.source_line), ...skipped.map((s) => s.text)])];
     setMemo(rest.join("\n"));
     setItems(null);
     setEngine(null);
     setWarning(null);
-    const text = `新規 ${preview.created}件・変更 ${preview.updated}件を反映しました${rest.length ? `（残り ${rest.length}行はメモに残しました）` : ""}`;
+    const text = `新規 ${preview.created}件・変更 ${preview.updated}件${preview.tasks ? `・子タスク ${preview.tasks}件` : ""}を反映しました${rest.length ? `（残り ${rest.length}件はメモに残しました）` : ""}`;
     notify(text);
     if (pip.pip) setResult(text);
   };
@@ -203,7 +249,7 @@ export function MemoWindow({
     if (!(await pip.open(rect.w, rect.h))) notify("別窓を開けませんでした。Chrome か Edge で、もう一度お試しください");
   };
 
-  if (!win.open && !pip.pip) return null;
+  if (!visible) return null;
   const included = items?.filter((i) => i.include).length ?? 0;
 
   const content = (
@@ -214,7 +260,7 @@ export function MemoWindow({
             autoFocus={focusOnOpen}
             aria-label="メモ"
             className="input min-h-0 flex-1 resize-none font-mono text-[13px]"
-            placeholder={`1行に1件。表記ゆれはそのままで大丈夫です\n\n${EXAMPLE}`}
+            placeholder={`${aiReady === false ? "1行に1件ずつ書いてください" : "話し言葉の文章でも、箇条書きでも大丈夫です"}\n\n${EXAMPLE}`}
             value={memo}
             readOnly={busy}
             onChange={(e) => setMemo(e.target.value)}
@@ -222,6 +268,11 @@ export function MemoWindow({
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) void organize();
             }}
           />
+          {aiReady === false && (
+            <p className="mt-2 shrink-0 rounded bg-health-yellow-bg px-2 py-1 text-[11px]">
+              <b>AI はまだ使えません（鍵が未登録）。</b>1行を1件として読み、文章はほぼそのまま名前になります。
+            </p>
+          )}
           <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2">
             {result ? (
               <span role="status" className="text-[11px] font-bold text-health-green">{result}</span>
@@ -234,7 +285,7 @@ export function MemoWindow({
             )}
             <Button variant="primary" className="ml-auto" onClick={organize} disabled={!memo.trim() || busy} title="⌘/Ctrl + Enter でも整理できます">
               <WandSparkles size={14} />
-              {busy ? "整理しています…" : "AIで整理する"}
+              {busy ? "整理しています…" : aiReady === false ? "整理する" : "AIで整理する"}
             </Button>
           </div>
         </div>
@@ -244,7 +295,7 @@ export function MemoWindow({
         <>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
-              {engine && <span className="rounded bg-surface-sub px-2 py-0.5 font-bold">{ENGINE_LABEL[engine]}</span>}
+              {engine && <span className={cx("rounded px-2 py-0.5 font-bold", engine === "fallback" ? "bg-health-yellow-bg" : "bg-surface-sub")}>{ENGINE_LABEL[engine]}</span>}
               {warning && <span className="font-bold text-health-yellow">{warning}</span>}
             </div>
             <ul className="space-y-2">
@@ -330,11 +381,64 @@ export function MemoWindow({
                           />
                         </Field>
                       )}
+                      {it.kind === "project" && (
+                        <Field label="ボール保持者" className="grow basis-32">
+                          <HolderSelect data={data} value={it.ball_holder_id} empty={it.action === "update" ? "変えない" : "未設定"} onChange={(id) => patch(it.key, { ball_holder_id: id })} />
+                        </Field>
+                      )}
                     </div>
+                    {it.kind === "project" && it.tasks.length > 0 && (
+                      <div className="mt-2.5 border-t border-line pt-2">
+                        <p className="mb-1.5 text-[11px] font-bold">{it.action === "update" ? "足す子タスク" : "子タスク"}（{it.tasks.filter((t) => t.include).length}件）</p>
+                        <ul className="space-y-2">
+                          {it.tasks.map((t) => (
+                            <li key={t.key} className={cx("flex items-start gap-2", !t.include && "opacity-45")}>
+                              <input
+                                type="checkbox"
+                                className="mt-5"
+                                aria-label={`子タスク「${t.title}」を入れる`}
+                                checked={t.include}
+                                onChange={(e) => patchTask(it.key, t.key, { include: e.target.checked })}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap gap-2">
+                                  <Field label="子タスク名" className="grow-[3] basis-44">
+                                    <input className="input input-sm" value={t.title} onChange={(e) => patchTask(it.key, t.key, { title: e.target.value })} />
+                                  </Field>
+                                  <Field label="ボール保持者" className="grow basis-28">
+                                    <HolderSelect data={data} value={t.ball_holder_id} empty="未設定" onChange={(id) => patchTask(it.key, t.key, { ball_holder_id: id })} />
+                                  </Field>
+                                  <Field label="開始日" className="grow basis-32">
+                                    <input type="date" className="input input-sm" value={t.start_date ?? ""} onChange={(e) => patchTask(it.key, t.key, { start_date: e.target.value || null })} />
+                                  </Field>
+                                  <Field label="期限" className="grow basis-32">
+                                    <input type="date" className="input input-sm" value={t.due_date ?? ""} min={t.start_date ?? undefined} onChange={(e) => patchTask(it.key, t.key, { due_date: e.target.value || null })} />
+                                  </Field>
+                                </div>
+                                <TaskDatesWarning task={t} />
+                                {t.note && <p className="mt-1 text-[11px] font-bold text-health-yellow">※ {t.note}</p>}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </li>
                 );
               })}
             </ul>
+            {skipped.length > 0 && (
+              <div className="mt-3 rounded-md bg-surface-sub p-2.5 text-[11px]">
+                <p className="font-bold">入れなかった文（{skipped.length}件。反映した後もメモに残ります）</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-ink-muted">
+                  {skipped.map((s, i) => (
+                    <li key={i}>
+                      {s.text}（{SKIP_LABEL[s.reason]}）
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-2 border-t border-line p-3">
             <Button

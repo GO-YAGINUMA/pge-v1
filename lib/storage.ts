@@ -6,6 +6,7 @@
 import type { ChangeLog } from "@/lib/change-log";
 import { wholeData, type ChangeSet } from "@/lib/changes";
 import { isValidDate, nowJst } from "@/lib/dates";
+import { toStallRule } from "@/lib/stagnation";
 import { SyncError, type Transport } from "@/lib/sync";
 import { SCHEMA_VERSION, WORK_STATUSES, type PgeData } from "@/lib/types";
 import type { WinRect } from "@/lib/window-rect";
@@ -104,7 +105,7 @@ export function parseImport(text: string): ImportResult {
   for (const m of data.milestones) {
     if (!catIds.has(m.category_id) || !isValidDate(m.date)) return { ok: false, error: `マイルストーン「${m.title}」の形が違います` };
   }
-  return { ok: true, data: { ...data, me_member_id: data.me_member_id ?? null } };
+  return { ok: true, data: { ...data, me_member_id: data.me_member_id ?? null, stall_rule: toStallRule(data.stall_rule) } };
 }
 
 // ─── メモの窓（書きかけのメモと、窓の位置・大きさ） ─────────────────────────────

@@ -280,7 +280,7 @@ function ListView({
                 </td>
               </tr>,
               ...tasks.map((t) => {
-                const s = taskStall(t, today);
+                const s = taskStall(t, today, data.stall_rule);
                 return (
                   <tr key={t.task_id} className="border-t border-line/50 text-ink">
                     <td className="py-1.5 pl-8 pr-2">

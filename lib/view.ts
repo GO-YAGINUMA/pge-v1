@@ -154,7 +154,7 @@ export interface AlertCounts {
 }
 
 export function stallMap(data: PgeData, today: string): Map<string, InitiativeStall> {
-  return new Map(data.initiatives.map((i) => [i.initiative_id, initiativeStall(i, data.initiative_tasks, today)]));
+  return new Map(data.initiatives.map((i) => [i.initiative_id, initiativeStall(i, data.initiative_tasks, today, data.stall_rule)]));
 }
 
 export function countAlerts(data: PgeData, tab: TabId, today: string): AlertCounts {

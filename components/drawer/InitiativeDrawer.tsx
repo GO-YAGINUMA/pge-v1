@@ -39,7 +39,7 @@ import {
   updateTask,
   type InitiativeDraft,
 } from "@/lib/ops";
-import { initiativeStall, taskStall } from "@/lib/stagnation";
+import { initiativeStall, ruleText, taskStall } from "@/lib/stagnation";
 import type { PgeData } from "@/lib/types";
 import { categoryOf, collaborationLabel, lanesOf, sortedCategories } from "@/lib/view";
 import { businessDaysBetween, toDateOnly } from "@/lib/business-days";
@@ -56,7 +56,8 @@ export function InitiativeDrawer({ target }: { target: Target }) {
   }
   const ini = data.initiatives.find((i) => i.initiative_id === target.id);
   if (!ini) return null;
-  const stall = initiativeStall(ini, data.initiative_tasks, today);
+  const stall = initiativeStall(ini, data.initiative_tasks, today, data.stall_rule);
+  const rule = ruleText(data.stall_rule);
   const tasks = tasksOf(data, ini.initiative_id);
   const done = tasks.filter((t) => t.status === "done").length;
   const patch = (p: Partial<InitiativeDraft>) => update((d, now) => updateInitiative(d, ini.initiative_id, p, now));
@@ -149,7 +150,7 @@ export function InitiativeDrawer({ target }: { target: Target }) {
           )}
           <ul className="divide-y divide-line rounded-md border border-line">
             {tasks.map((t, idx) => {
-              const s = taskStall(t, today);
+              const s = taskStall(t, today, data.stall_rule);
               return (
                 <li key={t.task_id} className={cx("px-2 py-2", s.level === "stalled" && "bg-health-red-bg/50", s.level === "slowing" && "bg-health-yellow-bg/50")}>
                   <div className="flex items-center gap-2">
@@ -224,7 +225,7 @@ export function InitiativeDrawer({ target }: { target: Target }) {
             </li>
           </ul>
           <p className="mt-2 text-[11px] text-ink-muted">
-            タスクを動かすと、親プロジェクトの最終更新日も進みます（滞留アラートが消えます）。5営業日で🟡鈍化、7営業日か期限超過で🔴頓挫リスク。
+            タスクを動かすと、親プロジェクトの最終更新日も進みます（滞留アラートが消えます）。🟡鈍化：{rule.slowing}、🔴頓挫リスク：{rule.stalled}。開始日が来るまでは数えません。
           </p>
         </section>
 

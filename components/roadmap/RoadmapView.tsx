@@ -14,7 +14,7 @@ import { Button, STALL_STYLE, cx } from "@/components/ui";
 import { textColor } from "@/lib/color";
 import { addMonths, diffDays, dragDate, dragDates, fmtShort, monthEnd, monthStart, type DragMode } from "@/lib/dates";
 import { updateInitiative, updateMilestone } from "@/lib/ops";
-import { STALL_LABEL, type InitiativeStall } from "@/lib/stagnation";
+import { STALL_LABEL, ruleText, type InitiativeStall } from "@/lib/stagnation";
 import type { Initiative, Milestone, PgeData } from "@/lib/types";
 import { ALL_TAB_LABEL, buildRoadmap, categoryOf, countAlerts, memberName, placeBars, stallMap, textWidth } from "@/lib/view";
 
@@ -258,7 +258,7 @@ export function RoadmapView() {
         </div>
       </div>
 
-      <Legend />
+      <Legend rule={ruleText(data.stall_rule)} />
     </div>
   );
 }
@@ -506,15 +506,15 @@ function Bar({
   );
 }
 
-function Legend() {
+function Legend({ rule }: { rule: ReturnType<typeof ruleText> }) {
   return (
     <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-ink-muted">
       <span>
         <span className="mr-1 inline-block h-2.5 w-2.5 rotate-45 bg-ink-muted align-middle" />
         マイルストーン（点線はカテゴリー全体にかかる）
       </span>
-      <span>🟡 鈍化：最終更新から5営業日以上</span>
-      <span>🔴 頓挫リスク：期限超過か7営業日以上（配下のタスクも含む）</span>
+      <span>🟡 鈍化：{rule.slowing}</span>
+      <span>🔴 頓挫リスク：{rule.stalled}（配下のタスクも含む）</span>
       <span>点線の枠：他カテゴリーが主幹で、連携として出ている案件</span>
       <span>‹ › 表示範囲の外に続く</span>
       <span>バーをつかむと期間を動かせます（端は開始日・終了日だけ）。◆もつかむと日付を動かせます</span>

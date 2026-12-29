@@ -1,15 +1,15 @@
 /**
  * 「＋ メモから一括更新」の解釈と反映。
  *
- *   1. 雑な箇条書き（1行1件）を、新規追加か既存変更か・種別（マイルストーン／プロジェクト）・
- *      カテゴリー・レーン・開始日〜終了日に読み分けて「反映前プレビュー」を作る
- *      （API キーがあれば LLM、無ければこのファイルの簡易パース）
+ *   1. 文章や箇条書きを、新規追加か既存変更か・種別（マイルストーン／プロジェクト）・名前・
+ *      カテゴリー・レーン・開始日〜終了日・ボール保持者・子タスクに読み分けて「反映前プレビュー」を作る
+ *      （API キーがあれば LLM。無ければこのファイルの簡易パースで、1行を1件に読む。子タスクは読まない）
  *   2. 人がプレビューで直して「すべて反映」→ applyMemoPlan でデータに入れる
  *
  * LLM の答えも sanitizePlan を通して、ID・日付・種別を確かめてから使う。
  */
 import { daysInMonth, isValidDate } from "@/lib/dates";
-import { createInitiative, createMilestone, updateInitiative, updateMilestone } from "@/lib/ops";
+import { addTask, createInitiative, createMilestone, newId, tasksOf, updateInitiative, updateMilestone } from "@/lib/ops";
 import { CATEGORY, LANE } from "@/lib/seed";
 import type { PgeData } from "@/lib/types";
 import { lanesOf, sortedCategories } from "@/lib/view";
@@ -17,6 +17,18 @@ import { lanesOf, sortedCategories } from "@/lib/view";
 export type MemoKind = "milestone" | "project";
 export type MemoAction = "create" | "update";
 export type MemoEngine = "anthropic" | "gemini" | "fallback";
+
+/** プロジェクトの下に足す子タスク */
+export interface MemoTaskPlan {
+  key: string;
+  include: boolean;
+  title: string;
+  /** null は未設定 */
+  ball_holder_id: string | null;
+  start_date: string | null;
+  due_date: string | null;
+  note: string;
+}
 
 export interface MemoPlanItem {
   key: string;
@@ -34,16 +46,45 @@ export interface MemoPlanItem {
   /** マイルストーンは start_date が日付（end_date も同じ値） */
   start_date: string;
   end_date: string;
+  /** プロジェクトだけ。null は、新規なら未設定、既存変更なら「変えない」 */
+  ball_holder_id: string | null;
+  /** プロジェクトだけ */
+  tasks: MemoTaskPlan[];
   /** 読み取りの注意（例: "日付が読めなかったので今月にしました"） */
   note: string;
 }
+
+/** LLM がロードマップに入れなかった部分。反映した後もメモに残す */
+export interface MemoSkipped {
+  text: string;
+  reason: "unclear" | "not_a_plan";
+}
+
+export const SKIP_LABEL: Record<MemoSkipped["reason"], string> = {
+  unclear: "何をするのか読み取れませんでした",
+  not_a_plan: "予定や仕事ではなさそうです",
+};
 
 /** LLM に渡す・LLM の答えを確かめるための、いまのデータの要約 */
 export interface MemoContext {
   today: string;
   categories: { id: string; name: string; short_name: string }[];
   lanes: { id: string; category_id: string; name: string; code: string }[];
-  existing: { id: string; kind: MemoKind; title: string; category_id: string; lane_id: string | null; start_date: string; end_date: string }[];
+  members: { id: string; name: string }[];
+  /** 「自分」。新規でボール保持者が書いていないときに使う */
+  me_id: string | null;
+  existing: {
+    id: string;
+    kind: MemoKind;
+    title: string;
+    category_id: string;
+    lane_id: string | null;
+    start_date: string;
+    end_date: string;
+    ball_holder_id: string | null;
+    /** 今ある子タスクの名前（同じものを足さないため） */
+    tasks: string[];
+  }[];
 }
 
 export function buildMemoContext(data: PgeData, today: string): MemoContext {
@@ -51,6 +92,8 @@ export function buildMemoContext(data: PgeData, today: string): MemoContext {
     today,
     categories: sortedCategories(data).map((c) => ({ id: c.category_id, name: c.name, short_name: c.short_name })),
     lanes: data.lanes.map((l) => ({ id: l.lane_id, category_id: l.category_id, name: l.name, code: l.code })),
+    members: data.members.map((m) => ({ id: m.member_id, name: m.name })),
+    me_id: data.me_member_id,
     existing: [
       ...data.initiatives.map((i) => ({
         id: i.initiative_id,
@@ -60,6 +103,8 @@ export function buildMemoContext(data: PgeData, today: string): MemoContext {
         lane_id: i.lane_id,
         start_date: i.start_date,
         end_date: i.end_date,
+        ball_holder_id: i.ball_holder_id,
+        tasks: tasksOf(data, i.initiative_id).map((t) => t.title),
       })),
       ...data.milestones.map((m) => ({
         id: m.milestone_id,
@@ -69,6 +114,8 @@ export function buildMemoContext(data: PgeData, today: string): MemoContext {
         lane_id: m.lane_id,
         start_date: m.date,
         end_date: m.date,
+        ball_holder_id: null,
+        tasks: [],
       })),
     ],
   };
@@ -336,14 +383,68 @@ export function parseMemoFallback(memo: string, ctx: MemoContext): MemoPlanItem[
       lane_id: laneId,
       start_date: start,
       end_date: end,
+      ball_holder_id: existing ? null : ctx.me_id,
+      tasks: [],
       note: notes.join("／"),
     };
   });
 }
 
+/** 書かれた名前から登録済みのメンバーを探す。「田中さん」「田中（営業）」のような書き方も読む。2人以上に当てはまるときは選ばない */
+export function findMember(ctx: MemoContext, name: string): string | null {
+  const clean = (s: string) => s.replace(/[（(].*$/, "").replace(/\s+/g, "").replace(/(さん|様|氏|くん|ちゃん)$/, "");
+  const x = clean(name);
+  if (!x) return null;
+  const exact = ctx.members.filter((m) => clean(m.name) === x);
+  const hits = exact.length ? exact : ctx.members.filter((m) => clean(m.name) && (clean(m.name).startsWith(x) || x.startsWith(clean(m.name))));
+  return hits.length === 1 ? hits[0].id : null;
+}
+
+/** ボール保持者を決める。書いてあるのに登録が無ければ、未設定にして知らせる */
+function resolveHolder(raw: unknown, ctx: MemoContext, otherwise: string | null): { id: string | null; note: string | null } {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name) return { id: otherwise, note: null };
+  if (/^(自分|私|わたし|僕|俺)$/.test(name)) return { id: ctx.me_id, note: null };
+  const id = findMember(ctx, name);
+  return id ? { id, note: null } : { id: null, note: `「${name}」は登録済みのメンバーから見つからないので、ボール保持者は未設定です` };
+}
+
+function sanitizeTasks(raw: unknown, key: string, holder: string | null, ctx: MemoContext, existing: readonly string[]): MemoTaskPlan[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set(existing.map(normalizeTitle));
+  return raw.flatMap((r, idx): MemoTaskPlan[] => {
+    if (!r || typeof r !== "object") return [];
+    const o = r as Record<string, unknown>;
+    const title = typeof o.title === "string" ? o.title.trim() : "";
+    if (!title) return [];
+    const notes = typeof o.note === "string" && o.note ? [o.note] : [];
+    const h = resolveHolder(o.ball_holder, ctx, holder);
+    if (h.note) notes.push(h.note);
+    let start = isValidDate(o.start_date) ? o.start_date : null;
+    let due = isValidDate(o.due_date) ? o.due_date : null;
+    if (start && due && due < start) [start, due] = [due, start];
+    // 同じ名前の子タスクがあるときは、重ねて足さないように外しておく
+    const name = normalizeTitle(title);
+    const dup = seen.has(name);
+    seen.add(name);
+    if (dup) notes.push("同じ名前の子タスクがあるので外しました。日付などの変更は、プロジェクトの詳細で直してください");
+    return [{ key: `${key}_t${idx}`, include: !dup, title, ball_holder_id: h.id, start_date: start, due_date: due, note: notes.join("／") }];
+  });
+}
+
+export function sanitizeSkipped(raw: unknown): MemoSkipped[] {
+  const arr = (raw as { skipped?: unknown })?.skipped;
+  if (!Array.isArray(arr)) return [];
+  return arr.flatMap((r): MemoSkipped[] => {
+    const o = (r ?? {}) as Record<string, unknown>;
+    const text = typeof o.text === "string" ? o.text.trim() : "";
+    return text ? [{ text, reason: o.reason === "not_a_plan" ? "not_a_plan" : "unclear" }] : [];
+  });
+}
+
 /**
  * LLM などから来た答えを確かめて、使える形にそろえる。
- * 知らない ID・壊れた日付は直すか、注意を付ける。
+ * 知らない ID・壊れた日付は直すか、注意を付ける。既存変更で書いていない項目は、いまの値のままにする。
  */
 export function sanitizePlan(raw: unknown, ctx: MemoContext): MemoPlanItem[] {
   const arr = Array.isArray(raw) ? raw : Array.isArray((raw as { items?: unknown })?.items) ? (raw as { items: unknown[] }).items : [];
@@ -351,49 +452,56 @@ export function sanitizePlan(raw: unknown, ctx: MemoContext): MemoPlanItem[] {
   return arr.flatMap((r, idx): MemoPlanItem[] => {
     if (!r || typeof r !== "object") return [];
     const o = r as Record<string, unknown>;
+    const key = `memo_${idx}`;
     const notes: string[] = typeof o.note === "string" && o.note ? [o.note] : [];
     const kind: MemoKind = o.kind === "milestone" ? "milestone" : "project";
-    let categoryId = typeof o.category_id === "string" && catIds.has(o.category_id) ? o.category_id : "";
+    const target = o.action === "update" && typeof o.target_id === "string" ? ctx.existing.find((e) => e.id === o.target_id && e.kind === kind) : undefined;
+
+    let categoryId = typeof o.category_id === "string" && catIds.has(o.category_id) ? o.category_id : (target?.category_id ?? "");
     if (!categoryId) {
       categoryId = ctx.categories[0]?.id ?? "";
       notes.push("カテゴリーを確かめてください");
     }
     const lanes = ctx.lanes.filter((l) => l.category_id === categoryId);
-    let laneId = typeof o.lane_id === "string" && lanes.some((l) => l.id === o.lane_id) ? o.lane_id : "";
-    if (!laneId) laneId = lanes[0]?.id ?? "";
-    let start = isValidDate(o.start_date) ? o.start_date : "";
-    let end = isValidDate(o.end_date) ? o.end_date : start;
+    const laneId = [o.lane_id, target?.lane_id].find((id): id is string => typeof id === "string" && lanes.some((l) => l.id === id)) ?? lanes[0]?.id ?? "";
+
+    let start = isValidDate(o.start_date) ? o.start_date : (target?.start_date ?? "");
+    let end = isValidDate(o.end_date) ? o.end_date : (target?.end_date ?? start);
     if (!start) {
       start = end || ctx.today;
       notes.push("日付を確かめてください");
     }
     if (!end) end = start;
     if (kind === "milestone") end = start;
-    if (end < start) [start, end] = [end, start];
-
-    let action: MemoAction = o.action === "update" ? "update" : "create";
-    let targetId = typeof o.target_id === "string" ? o.target_id : null;
-    const target = targetId ? ctx.existing.find((e) => e.id === targetId && e.kind === kind) : undefined;
-    if (action === "update" && !target) {
-      action = "create";
-      targetId = null;
+    if (end < start) {
+      // 既存変更で片方だけ書いてあったときは、書いてあったほうに合わせる
+      if (target && !isValidDate(o.end_date)) end = start;
+      else if (target && !isValidDate(o.start_date)) start = end;
+      else [start, end] = [end, start];
+      if (target) notes.push("開始日と終了日が逆になるので合わせました。日付を確かめてください");
     }
-    if (action === "create") targetId = null;
-    const title = typeof o.title === "string" && o.title.trim() ? o.title.trim() : String(o.source_line ?? "").trim();
+
+    const sourceLine = typeof o.source_line === "string" ? o.source_line.trim() : "";
+    const title = target?.title ?? (typeof o.title === "string" && o.title.trim() ? o.title.trim() : sourceLine);
     if (!title) return [];
+
+    const holder = kind === "project" ? resolveHolder(o.ball_holder, ctx, target ? null : ctx.me_id) : { id: null, note: null };
+    if (holder.note) notes.push(holder.note);
     return [
       {
-        key: `memo_${idx}`,
-        source_line: typeof o.source_line === "string" ? o.source_line : title,
+        key,
+        source_line: sourceLine || title,
         include: true,
-        action,
-        target_id: targetId,
+        action: target ? "update" : "create",
+        target_id: target?.id ?? null,
         kind,
         title,
         category_id: categoryId,
         lane_id: laneId,
         start_date: start,
         end_date: end,
+        ball_holder_id: holder.id,
+        tasks: kind === "project" ? sanitizeTasks(o.tasks, key, holder.id ?? target?.ball_holder_id ?? null, ctx, target?.tasks ?? []) : [],
         note: notes.join("／"),
       },
     ];
@@ -418,12 +526,14 @@ export function reconcilePlan(items: readonly MemoPlanItem[], data: PgeData): Me
       it = { ...it, category_id: sortedCategories(data)[0]?.category_id ?? "" };
     }
     it = fixLane(it, data);
+    const alive = (id: string | null) => (id && data.members.some((m) => m.member_id === id) ? id : null);
+    it = { ...it, ball_holder_id: alive(it.ball_holder_id), tasks: it.tasks.map((t) => ({ ...t, ball_holder_id: alive(t.ball_holder_id) })) };
     if (it.action === "update") {
-      const alive =
+      const found =
         it.kind === "project"
           ? data.initiatives.some((i) => i.initiative_id === it.target_id)
           : data.milestones.some((m) => m.milestone_id === it.target_id);
-      if (!alive) it = { ...it, action: "create", target_id: null, note: [it.note, "変更先が消えたので新規にしました"].filter(Boolean).join("／") };
+      if (!found) it = { ...it, action: "create", target_id: null, note: [it.note, "変更先が消えたので新規にしました"].filter(Boolean).join("／") };
     }
     return it;
   });
@@ -433,6 +543,8 @@ export interface ApplyResult {
   data: PgeData;
   created: number;
   updated: number;
+  /** 足した子タスクの数 */
+  tasks: number;
 }
 
 /** プレビューの「すべて反映」。include の項目だけを入れる */
@@ -440,12 +552,14 @@ export function applyMemoPlan(data: PgeData, items: readonly MemoPlanItem[], now
   let next = data;
   let created = 0;
   let updated = 0;
+  let tasks = 0;
   for (const raw of items) {
     if (!raw.include) continue;
     const item = fixLane(raw, next);
     const start = item.start_date <= item.end_date ? item.start_date : item.end_date;
     const end = item.start_date <= item.end_date ? item.end_date : item.start_date;
     if (item.kind === "project") {
+      let projectId = item.target_id;
       if (item.action === "update" && item.target_id && next.initiatives.some((i) => i.initiative_id === item.target_id)) {
         const cur = next.initiatives.find((i) => i.initiative_id === item.target_id)!;
         next = updateInitiative(
@@ -461,11 +575,13 @@ export function applyMemoPlan(data: PgeData, items: readonly MemoPlanItem[], now
               cur.lead_category_id !== item.category_id
                 ? [...new Set([...cur.collaborator_category_ids, cur.lead_category_id])]
                 : cur.collaborator_category_ids,
+            ...(item.ball_holder_id ? { ball_holder_id: item.ball_holder_id } : {}),
           },
           now,
         );
         updated++;
       } else {
+        projectId = newId("ini");
         next = createInitiative(
           next,
           {
@@ -475,13 +591,19 @@ export function applyMemoPlan(data: PgeData, items: readonly MemoPlanItem[], now
             lane_id: item.lane_id,
             collaborator_category_ids: [],
             status: "not_started",
-            ball_holder_id: next.me_member_id,
+            ball_holder_id: item.ball_holder_id,
             start_date: start,
             end_date: end,
           },
           now,
+          projectId,
         );
         created++;
+      }
+      for (const t of item.tasks) {
+        if (!t.include || !t.title.trim()) continue;
+        next = addTask(next, projectId!, t.title.trim(), now, { ball_holder_id: t.ball_holder_id, start_date: t.start_date, due_date: t.due_date });
+        tasks++;
       }
     } else {
       if (item.action === "update" && item.target_id && next.milestones.some((m) => m.milestone_id === item.target_id)) {
@@ -497,5 +619,5 @@ export function applyMemoPlan(data: PgeData, items: readonly MemoPlanItem[], now
       }
     }
   }
-  return { data: next, created, updated };
+  return { data: next, created, updated, tasks };
 }

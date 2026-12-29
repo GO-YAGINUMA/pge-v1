@@ -5,6 +5,7 @@
 import type { ChangeLog } from "@/lib/change-log";
 import type { ChangeSet } from "@/lib/changes";
 import { nowJst } from "@/lib/dates";
+import { toStallRule } from "@/lib/stagnation";
 import { SCHEMA_VERSION, type PgeData } from "@/lib/types";
 
 /** 画面にそのまま出せる日本語のエラー */
@@ -76,6 +77,7 @@ export async function loadFromDb(): Promise<PgeData> {
     initiative_tasks: d.initiative_tasks.map(stamp),
     milestones: d.milestones.map(stamp),
     me_member_id: d.me_member_id,
+    stall_rule: toStallRule(d.stall_rule),
     saved_at: toJst(d.saved_at),
   };
 }

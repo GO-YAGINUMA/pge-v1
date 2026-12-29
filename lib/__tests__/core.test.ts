@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan } from "@/lib/memo";
+import { applyMemoPlan, buildMemoContext, parseDateSpan, parseMemoFallback, reconcilePlan, sanitizePlan, sanitizeSkipped, type MemoContext } from "@/lib/memo";
 import { contrast, textColor } from "@/lib/color";
 import { dragDate, dragDates } from "@/lib/dates";
 import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitiative, updateTask } from "@/lib/ops";
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
-import { initiativeStall, stallOf } from "@/lib/stagnation";
+import { DEFAULT_STALL_RULE, initiativeStall, stallOf, stallRuleError, toStallRule } from "@/lib/stagnation";
 import { exportJson, parseImport } from "@/lib/storage";
+import { PLAN_SCHEMA, buildPrompt, readClaudeAnswer } from "@/lib/llm";
 import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab, placeBars } from "@/lib/view";
 import { BAR_H, MIN_W, clampRect, defaultRect, resizeRect } from "@/lib/window-rect";
 
@@ -33,7 +34,7 @@ describe("滞留アラート（営業日）", () => {
     let data = buildSeed("2027-01-04T09:00:00+09:00");
     data = addTask(data, "ini_maestro_beta", "要件の確定", "2027-01-04T09:00:00+09:00", { due_date: "2027-01-05" });
     const ini = data.initiatives.find((i) => i.initiative_id === "ini_maestro_beta")!;
-    const s = initiativeStall(ini, data.initiative_tasks, "2027-01-06");
+    const s = initiativeStall(ini, data.initiative_tasks, "2027-01-06", data.stall_rule);
     expect(s.level).toBe("stalled");
     expect(s.own.level).toBe("ok");
     expect(s.reason).toContain("要件の確定");
@@ -246,5 +247,110 @@ describe("子タスクの開始日", () => {
     for (const t of old.initiative_tasks) delete t.start_date;
     const r = parseImport(JSON.stringify(old));
     expect(r.ok && r.data.initiative_tasks.map((t) => t.start_date)).toEqual([null, null]);
+  });
+});
+
+describe("滞留の判定ルール（設定）", () => {
+  const item = { status: "in_progress" as const, updated_at: "2027-01-04T09:00:00+09:00", due: null };
+  it("日数を変えると判定が変わる", () => {
+    const rule = { ...DEFAULT_STALL_RULE, slowing_days: 2, stalled_days: 3 };
+    expect(stallOf(item, "2027-01-05", rule).level).toBe("ok");
+    expect(stallOf(item, "2027-01-06", rule).level).toBe("slowing");
+    expect(stallOf(item, "2027-01-07", rule).level).toBe("stalled");
+  });
+  it("期限超過の扱い。🟡にしていても、日数で🔴になるものは🔴", () => {
+    const late = { ...item, due: "2027-01-05" };
+    expect(stallOf(late, "2027-01-06").level).toBe("stalled");
+    const yellow = { ...DEFAULT_STALL_RULE, overdue_level: "slowing" as const };
+    expect(stallOf(late, "2027-01-06", yellow)).toMatchObject({ level: "slowing", reason: "期限超過（1/5）" });
+    expect(stallOf(late, "2027-01-20", yellow).level).toBe("stalled");
+    expect(stallOf(late, "2027-01-06", { ...DEFAULT_STALL_RULE, overdue_level: "none" })).toMatchObject({ level: "ok", overdue: false });
+  });
+  it("開始日が来るまでは数えず、開始日から数える。後で更新していれば最終更新から", () => {
+    const later = { ...item, start: "2027-02-01" };
+    expect(stallOf(later, "2027-01-29")).toMatchObject({ level: "ok", idle_days: 0 });
+    expect(stallOf(later, "2027-02-05").idle_days).toBe(4);
+    expect(stallOf(later, "2027-02-08").level).toBe("slowing");
+    expect(stallOf({ ...later, updated_at: "2027-02-04T09:00:00+09:00" }, "2027-02-08").idle_days).toBe(2);
+  });
+  it("使えない組み合わせは断り、無い・壊れた値ははじめのルールにする", () => {
+    expect(stallRuleError({ ...DEFAULT_STALL_RULE, stalled_days: 5 })).toContain("大きく");
+    expect(stallRuleError({ ...DEFAULT_STALL_RULE, slowing_days: NaN })).not.toBeNull();
+    expect(toStallRule(undefined)).toEqual(DEFAULT_STALL_RULE);
+    const old = JSON.parse(exportJson(buildSeed(NOW)));
+    delete old.stall_rule;
+    const r = parseImport(JSON.stringify(old));
+    expect(r.ok && r.data.stall_rule).toEqual(DEFAULT_STALL_RULE);
+  });
+});
+
+describe("AI の答えを確かめる（子タスク・ボール保持者）", () => {
+  let data = addTask(buildSeed(NOW), "ini_maestro_beta", "要件の確定", NOW);
+  data = { ...data, members: [...data.members, { member_id: "m_tanaka", name: "田中 一郎", affiliation: "開発", sort_order: 2 }] };
+  const ctx: MemoContext = buildMemoContext(data, TODAY);
+  const answer = {
+    items: [
+      {
+        source_line: "来月デモ動画を作りたい。構成案は田中さんが1/15まで、撮影は佐藤さん",
+        action: "create", target_id: null, title: "デモ動画の制作", category_id: CATEGORY.maestro, lane_id: LANE.maestroMrk,
+        start_date: "2027-01-01", end_date: "2027-01-31", ball_holder: null, note: null, kind: "project",
+        tasks: [
+          { title: "構成案の作成", ball_holder: "田中さん", note: null, start_date: null, due_date: "2027-01-15" },
+          { title: "撮影", ball_holder: "佐藤さん", note: null, start_date: "2027-01-21", due_date: "2027-01-31" },
+          { title: "編集", ball_holder: null, note: null, start_date: null, due_date: null },
+        ],
+      },
+      {
+        source_line: "ベータ版構築に、動作確認を2/10までで追加",
+        action: "update", target_id: "ini_maestro_beta", title: "x", category_id: null, lane_id: null, start_date: null, end_date: null, ball_holder: null, note: null, kind: "project",
+        tasks: [
+          { title: "動作確認", ball_holder: null, note: null, start_date: null, due_date: "2027-02-10" },
+          { title: "要件の確定", ball_holder: null, note: null, start_date: null, due_date: null },
+        ],
+      },
+    ],
+    skipped: [{ text: "寒いですね", reason: "not_a_plan" }, { text: "" }],
+  };
+  const items = sanitizePlan(answer, ctx);
+
+  it("名前から人を選び、登録のない人は未設定にして知らせる。書いていなければ親と同じ", () => {
+    expect(items[0].ball_holder_id).toBe("member_yaginuma");
+    expect(items[0].tasks.map((t) => t.ball_holder_id)).toEqual(["m_tanaka", null, "member_yaginuma"]);
+    expect(items[0].tasks[1].note).toContain("佐藤さん");
+  });
+  it("既存に足すだけなら、日付・カテゴリー・ボールは変えない。同じ名前の子タスクは外す", () => {
+    expect(items[1]).toMatchObject({ action: "update", title: "年明け開発実装・ベータ版構築", start_date: "2027-01-05", end_date: "2027-03-10", lane_id: LANE.maestroDev, ball_holder_id: null });
+    expect(items[1].tasks.map((t) => t.include)).toEqual([true, false]);
+  });
+  it("反映すると、プロジェクトの下に子タスクが入る", () => {
+    const r = applyMemoPlan(data, items, NOW);
+    expect(r).toMatchObject({ created: 1, updated: 1, tasks: 4 });
+    const ini = r.data.initiatives.find((i) => i.title === "デモ動画の制作")!;
+    expect(ini.description).toContain("来月デモ動画を作りたい");
+    expect(r.data.initiative_tasks.filter((t) => t.initiative_id === ini.initiative_id).map((t) => [t.title, t.ball_holder_id, t.start_date, t.due_date])).toEqual([
+      ["構成案の作成", "m_tanaka", null, "2027-01-15"],
+      ["撮影", null, "2027-01-21", "2027-01-31"],
+      ["編集", "member_yaginuma", null, null],
+    ]);
+    expect(r.data.initiatives.find((i) => i.initiative_id === "ini_maestro_beta")!.ball_holder_id).toBe("member_yaginuma");
+  });
+  it("入れなかった文と、AI の返事の読み取り", () => {
+    expect(sanitizeSkipped(answer)).toEqual([{ text: "寒いですね", reason: "not_a_plan" }]);
+    expect(readClaudeAnswer({ stop_reason: "end_turn", content: [{ type: "thinking" }, { type: "text", text: '{"items":[]}' }] })).toEqual({ items: [] });
+    expect(() => readClaudeAnswer({ stop_reason: "max_tokens", content: [] })).toThrow("長すぎ");
+    expect(() => readClaudeAnswer({ stop_reason: "refusal", content: [] })).toThrow();
+  });
+  it("答えの形は、どの object も項目がすべて必須で、余分な項目を許さない", () => {
+    const walk = (s: Record<string, unknown>): void => {
+      if (s.type === "object") {
+        expect(s.additionalProperties).toBe(false);
+        expect(s.required).toEqual(Object.keys(s.properties as object));
+        Object.values(s.properties as Record<string, Record<string, unknown>>).forEach(walk);
+      }
+      if (s.items) walk(s.items as Record<string, unknown>);
+      if (s.anyOf) (s.anyOf as Record<string, unknown>[]).forEach(walk);
+    };
+    walk(PLAN_SCHEMA);
+    expect(buildPrompt("メモ", ctx)).toContain("2026-12-29（火曜日");
   });
 });

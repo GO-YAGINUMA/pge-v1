@@ -79,6 +79,11 @@ create table if not exists public.app_settings (
 );
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
+-- Vol.15 で足した列（滞留の判定ルール。設定の画面で変える）
+alter table public.app_settings add column if not exists slowing_days integer not null default 5 check (slowing_days between 1 and 60);
+alter table public.app_settings add column if not exists stalled_days integer not null default 7 check (stalled_days between 2 and 90);
+alter table public.app_settings add column if not exists overdue_level text not null default 'stalled' check (overdue_level in ('stalled', 'slowing', 'none'));
+
 create index if not exists initiative_tasks_initiative_id_idx on public.initiative_tasks (initiative_id);
 
 -- 変更ログ（いつ・何を・どう変えたか）。下の trigger が自動で書く。画面からは読むだけ
@@ -113,6 +118,7 @@ language sql stable set search_path = '' as $$
     'initiative_tasks', (select coalesce(jsonb_agg(to_jsonb(t) order by t.sort_order, t.task_id), '[]') from public.initiative_tasks t),
     'milestones', (select coalesce(jsonb_agg(to_jsonb(t) order by t.date, t.milestone_id), '[]') from public.milestones t),
     'me_member_id', (select me_member_id from public.app_settings where id = 1),
+    'stall_rule', (select jsonb_build_object('slowing_days', slowing_days, 'stalled_days', stalled_days, 'overdue_level', overdue_level) from public.app_settings where id = 1),
     'saved_at', (select saved_at from public.app_settings where id = 1)
   );
 $$;
@@ -197,6 +203,7 @@ $$;
 --   "upserts": { "initiatives": [ {行}, … ], … },   足す・書き換える行
 --   "deletes": { "initiatives": [ "id", … ], … },   消す行
 --   "me_member_id": "…" または null,                 変わったときだけ入れる
+--   "stall_rule": { "slowing_days": 5, "stalled_days": 7, "overdue_level": "stalled" },  変わったときだけ入れる
 --   "replace": true,                                 全部を入れ替える（取り込み・初期化）
 --   "expect_empty": true                             空のときだけ入れる（初めの取り込み）
 -- }
@@ -206,6 +213,8 @@ language plpgsql set search_path = '' as $$
 declare
   u jsonb := coalesce(p_changes -> 'upserts', '{}');
   d jsonb := coalesce(p_changes -> 'deletes', '{}');
+  r jsonb := p_changes -> 'stall_rule';
+  v_old jsonb;
   v_saved timestamptz;
 begin
   -- 同時に来た保存は順番に処理する
@@ -269,6 +278,19 @@ begin
     update public.app_settings set me_member_id = p_changes ->> 'me_member_id' where id = 1;
   end if;
 
+  if jsonb_typeof(r) = 'object' then
+    v_old := public.pge_load() -> 'stall_rule';
+    r := v_old || r;
+    update public.app_settings set slowing_days = (r ->> 'slowing_days')::integer, stalled_days = (r ->> 'stalled_days')::integer,
+      overdue_level = r ->> 'overdue_level' where id = 1;
+    -- 全部の入れ替えのときは、入れ替えの1行に含める
+    if r <> v_old and not coalesce((p_changes ->> 'replace')::boolean, false) then
+      insert into public.change_logs (action, table_name, title, before, after)
+        select 'update', 'stall_rule', '滞留の判定ルール', jsonb_object_agg(e.key, v_old -> e.key), jsonb_object_agg(e.key, e.value)
+          from jsonb_each(r) e where e.value is distinct from v_old -> e.key;
+    end if;
+  end if;
+
   delete from public.initiative_tasks where task_id in (select jsonb_array_elements_text(coalesce(d -> 'initiative_tasks', '[]')));
   delete from public.milestones where milestone_id in (select jsonb_array_elements_text(coalesce(d -> 'milestones', '[]')));
   delete from public.initiatives where initiative_id in (select jsonb_array_elements_text(coalesce(d -> 'initiatives', '[]')));
@@ -312,4 +334,5 @@ notify pgrst, 'reload schema';
 select '準備ができました' as result,
   (select count(*) from public.initiative_tasks) as "タスクの件数",
   case when exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'initiative_tasks' and column_name = 'start_date')
-    then 'あり' else 'なし' end as "タスクの開始日の列";
+    then 'あり' else 'なし' end as "タスクの開始日の列",
+  (select format('鈍化 %s日・頓挫リスク %s日', slowing_days, stalled_days) from public.app_settings where id = 1) as "滞留の判定ルール";
