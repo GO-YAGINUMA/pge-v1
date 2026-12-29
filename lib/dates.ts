@@ -46,6 +46,16 @@ export function addMonths(ym: string, n: number): string {
   return `${Math.floor(idx / 12)}-${pad((idx % 12) + 1)}`;
 }
 
+/**
+ * from〜to が少しでも見えるように、表示の始まりの月を決める。もう見えていれば変えない。
+ * 前にはみ出すときは from の月から、後ろにはみ出すときは from の月が最後に来るようにする。
+ */
+export function startMonthToShow(startYm: string, months: number, from: string, to: string): string {
+  if (to.slice(0, 7) < startYm) return from.slice(0, 7);
+  if (from.slice(0, 7) > addMonths(startYm, months - 1)) return addMonths(from.slice(0, 7), 1 - months);
+  return startYm;
+}
+
 /** 2つの日付の差（日数。b − a） */
 export function diffDays(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);

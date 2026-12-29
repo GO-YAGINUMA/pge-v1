@@ -7,12 +7,13 @@
  */
 import { ChevronLeft, ChevronRight, Diamond, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { onReveal } from "@/components/roadmap/reveal";
 import { useDayDrag } from "@/components/roadmap/useDayDrag";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
 import { Button, NewBadge, STALL_STYLE, cx } from "@/components/ui";
 import { textColor } from "@/lib/color";
-import { addMonths, diffDays, dragDate, dragDates, fmtShort, monthEnd, monthStart, type DragMode } from "@/lib/dates";
+import { addMonths, diffDays, dragDate, dragDates, fmtShort, monthEnd, monthStart, startMonthToShow, type DragMode } from "@/lib/dates";
 import { NEW_DAYS, isNew } from "@/lib/new-mark";
 import { updateInitiative, updateMilestone } from "@/lib/ops";
 import { STALL_LABEL, ruleText, type InitiativeStall } from "@/lib/stagnation";
@@ -25,15 +26,18 @@ const TRACK_H = 34;
 const MIN_TABLE_W = 1000;
 const MIN_BAR_W = 26;
 
-/** 初期表示：2027年1月〜6月 */
+/** 初期表示：2027年1月〜6月。それより前の月に開いたときは、今月から（今日の日付で追加したものが隠れないように） */
 const DEFAULT_START = "2027-01";
 const DEFAULT_MONTHS = 6;
 
 export function RoadmapView() {
   const { data, today, update, notify } = useStore();
   const { tab, openDrawer } = useNav();
-  const [startYm, setStartYm] = useState(DEFAULT_START);
+  const [startYm, setStartYm] = useState(() => (today.slice(0, 7) < DEFAULT_START ? today.slice(0, 7) : DEFAULT_START));
   const [months, setMonths] = useState(DEFAULT_MONTHS);
+
+  // 追加したものが表示の外なら、見えるところまで期間を動かす
+  useEffect(() => onReveal((from, to) => setStartYm((cur) => startMonthToShow(cur, months, from, to))), [months]);
 
   // 名前がバーに入るかを見るため、表の実際の幅を測る
   const tableRef = useRef<HTMLDivElement>(null);
@@ -209,7 +213,7 @@ export function RoadmapView() {
 
               <div className="relative">
                 {/* マイルストーンの行（◆と名前）。縦線はこのカテゴリーのレーン全体に引く（この div を基準に置く） */}
-                <MilestoneRow milestones={g.milestones} today={today} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} dayPx={timelineW / total} onDate={changeMilestoneDate} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
+                <MilestoneRow milestones={g.milestones} today={today} pos={pos} at={at} rangeStart={rangeStart} rangeEnd={rangeEnd} color={g.category.color} dayPx={timelineW / total} onDate={changeMilestoneDate} onShow={(d) => setStartYm(startMonthToShow(startYm, months, d, d))} onOpen={(id) => openDrawer({ kind: "milestone", id })} />
 
                 {g.rows.map((row) => {
                   const bars = placeBars(row.initiatives, barSpan, (i) => barLabelWidth(i, data, stalls.get(i.initiative_id)!, row.borrowed, isNew(i, today)), timelineW);
@@ -293,6 +297,7 @@ function MilestoneRow({
   color,
   dayPx,
   onDate,
+  onShow,
   onOpen,
 }: {
   milestones: Milestone[];
@@ -305,16 +310,28 @@ function MilestoneRow({
   /** 1日の幅（px） */
   dayPx: number;
   onDate: (m: Milestone, next: string) => void;
+  /** 表示の外にあるものの日付まで、期間を動かす */
+  onShow: (date: string) => void;
   onOpen: (id: string) => void;
 }) {
   const visible = milestones.filter((m) => m.date >= rangeStart && m.date <= rangeEnd);
-  const hidden = milestones.length - visible.length;
+  const hidden = milestones.filter((m) => !visible.includes(m));
   const placed = stackMilestones(visible, pos, today);
   const lines = Math.max(1, ...placed.map((p) => p.line + 1));
   return (
     <div className="flex" style={{ height: lines * MS_LINE_H + 4 }}>
       <div className="shrink-0 border-r border-line px-3 pt-1 text-[11px] text-ink-muted" style={{ width: LABEL_W }}>
-        ◆ マイルストーン{hidden > 0 && <span className="ml-1">（範囲外 {hidden}）</span>}
+        ◆ マイルストーン
+        {hidden.length > 0 && (
+          <button
+            type="button"
+            className="ml-1 rounded font-bold underline underline-offset-2 hover:text-ink"
+            title={`表示している期間の外にあります。押すと、見えるところまで動かします\n${hidden.map((m) => `${m.date.replaceAll("-", "/")} ${m.title}`).join("\n")}`}
+            onClick={() => onShow(hidden[0].date)}
+          >
+            範囲外 {hidden.length}
+          </button>
+        )}
       </div>
       {placed.map(({ m, line }) => (
         <MilestoneMark key={m.milestone_id} ms={m} fresh={isNew(m, today)} top={3 + line * MS_LINE_H} left={(d) => at(pos(d))} rangeStart={rangeStart} rangeEnd={rangeEnd} color={color} dayPx={dayPx} onDate={(next) => onDate(m, next)} onOpen={() => onOpen(m.milestone_id)} />

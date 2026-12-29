@@ -8,6 +8,7 @@ import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { InitiativeHistory } from "@/components/changes/InitiativeHistory";
 import { DrawerFrame } from "@/components/drawer/DrawerFrame";
+import { revealOnRoadmap } from "@/components/roadmap/reveal";
 import { useStore } from "@/components/store/DataStore";
 import { useNav, type DrawerTarget } from "@/components/store/useNav";
 import {
@@ -379,6 +380,7 @@ function NewInitiative({
     const id = newId("ini");
     if (!update((d, now) => createInitiative(d, { ...draft, title: draft.title.trim() }, now, id))) return;
     notify(`「${draft.title.trim()}」を追加しました`);
+    revealOnRoadmap(draft.start_date, draft.end_date);
     openDrawer({ kind: "initiative", id });
   };
   return (

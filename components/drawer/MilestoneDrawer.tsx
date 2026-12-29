@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { CategoryLaneFields } from "@/components/drawer/InitiativeDrawer";
 import { DrawerFrame } from "@/components/drawer/DrawerFrame";
+import { revealOnRoadmap } from "@/components/roadmap/reveal";
 import { useStore } from "@/components/store/DataStore";
 import { useNav, type DrawerTarget } from "@/components/store/useNav";
 import { Button, CategoryTag, CommitInput, Field, NewBadge } from "@/components/ui";
@@ -38,7 +39,8 @@ export function MilestoneDrawer({ target }: { target: Target }) {
               onClick={() => {
                 const id = newId("ms");
                 if (!update((d, now) => createMilestone(d, { ...draft, title: draft.title.trim() }, now, id))) return;
-                notify(`マイルストーン「${draft.title.trim()}」を追加しました`);
+                notify(`マイルストーン「${draft.title.trim()}」を ${fmtDate(draft.date)} に追加しました`);
+                revealOnRoadmap(draft.date);
                 close();
               }}
             >
