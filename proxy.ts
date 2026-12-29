@@ -17,7 +17,10 @@ export function proxy(request: NextRequest) {
   if (!user || !pass) {
     // 本番（Vercel）で設定を忘れたときは開かない
     if (process.env.VERCEL_ENV === "production" || process.env.VERCEL_ENV === "preview") {
-      return new NextResponse("BASIC_AUTH_USER / BASIC_AUTH_PASSWORD を設定してください", { status: 503 });
+      return new NextResponse(
+        "パスワードが未設定です。Vercel の Settings → Environment Variables に BASIC_AUTH_USER と BASIC_AUTH_PASSWORD を入れて、Redeploy してください。",
+        { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
+      );
     }
     return NextResponse.next();
   }
@@ -32,7 +35,7 @@ export function proxy(request: NextRequest) {
   }
   return new NextResponse("認証が必要です", {
     status: 401,
-    headers: { "WWW-Authenticate": 'Basic realm="PGE", charset="UTF-8"' },
+    headers: { "WWW-Authenticate": 'Basic realm="PGE", charset="UTF-8"', "content-type": "text/plain; charset=utf-8" },
   });
 }
 
