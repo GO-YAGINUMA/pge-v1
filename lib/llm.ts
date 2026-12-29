@@ -1,6 +1,6 @@
 /**
  * メモの解析を LLM に頼む（サーバー側だけで使う）。
- * ANTHROPIC_API_KEY があれば Claude、無くて GEMINI_API_KEY があれば Gemini。どちらも無ければ null。
+ * GEMINI_API_KEY があれば Gemini（決定 20）、無くて ANTHROPIC_API_KEY があれば Claude。どちらも無ければ null。
  * 答えは JSON で受け取り、lib/memo.ts の sanitizePlan で確かめてから使う。
  */
 import type { MemoContext } from "@/lib/memo";
@@ -8,8 +8,8 @@ import type { MemoContext } from "@/lib/memo";
 export type LlmProvider = "anthropic" | "gemini";
 
 export function availableProvider(): LlmProvider | null {
-  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
   if (process.env.GEMINI_API_KEY) return "gemini";
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
   return null;
 }
 
@@ -72,13 +72,13 @@ export function buildPrompt(memo: string, ctx: MemoContext): string {
   ].join("\n");
 }
 
-const nullable = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
+const nullable = (schema: { type: string; format?: string }) => ({ ...schema, type: [schema.type, "null"] });
 const object = (properties: Record<string, object>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 const text = { type: "string" };
 const date = { type: "string", format: "date" };
 
 /**
- * Claude の答えの形（structured outputs）。長い文の note で終わると配列が途中で切れることがあるため、
+ * 答えの形（Gemini・Claude の両方で使う）。Gemini は anyOf を読まないので、null は type の配列で書く。長い文の note で終わると配列が途中で切れることがあるため、
  * どの配列も、最後の項目は短い必須のものにする。
  */
 export const PLAN_SCHEMA = object({
@@ -157,18 +157,40 @@ export async function callLlm(provider: LlmProvider, prompt: string): Promise<un
     }
     return readClaudeAnswer(await res.json());
   }
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     signal,
-    headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
+    headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY!.trim() },
     body: JSON.stringify({
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0 },
+      generationConfig: { responseFormat: { text: { mimeType: "application/json", schema: PLAN_SCHEMA } } },
     }),
   });
-  if (!res.ok) throw new Error(`Gemini API ${res.status}`);
-  const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  return extractJson(text);
+  if (!res.ok) {
+    const err = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    const message = err?.error?.message ?? "";
+    console.error("gemini", res.status, message);
+    throw new Error(geminiError(res.status, message));
+  }
+  return readGeminiAnswer(await res.json());
+}
+
+interface GeminiAnswer {
+  candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+}
+
+/** Gemini の返事から JSON を取り出す。最後まで書けたとき（STOP）だけ使う */
+export function readGeminiAnswer(json: GeminiAnswer): unknown {
+  const c = json.candidates?.[0];
+  if (c?.finishReason === "MAX_TOKENS") throw new Error("メモが長すぎます。分けて入れてください");
+  if (c?.finishReason !== "STOP") throw new Error(`答えが途中で止まりました：${c?.finishReason ?? "不明"}`);
+  return extractJson((c.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join(""));
+}
+
+function geminiError(status: number, message: string): string {
+  if (status === 401 || status === 403 || /api key/i.test(message)) return "Gemini API の鍵が違うか、使える状態になっていません";
+  if (status === 404) return "Gemini のモデルの名前が違います";
+  if (status === 429) return "Gemini API が混み合っているか、使える上限に達しました";
+  return `Gemini API ${status}`;
 }

@@ -6,7 +6,7 @@ import { addTask, createInitiative, deleteCategory, toggleTaskDone, updateInitia
 import { CATEGORY, LANE, buildSeed } from "@/lib/seed";
 import { DEFAULT_STALL_RULE, initiativeStall, stallOf, stallRuleError, toStallRule } from "@/lib/stagnation";
 import { exportJson, parseImport } from "@/lib/storage";
-import { PLAN_SCHEMA, buildPrompt, readClaudeAnswer } from "@/lib/llm";
+import { PLAN_SCHEMA, buildPrompt, readClaudeAnswer, readGeminiAnswer } from "@/lib/llm";
 import { buildRoadmap, collaborationLabel, countAlerts, initiativeInTab, placeBars } from "@/lib/view";
 import { BAR_H, MIN_W, clampRect, defaultRect, resizeRect } from "@/lib/window-rect";
 
@@ -339,6 +339,12 @@ describe("AI の答えを確かめる（子タスク・ボール保持者）", (
     expect(readClaudeAnswer({ stop_reason: "end_turn", content: [{ type: "thinking" }, { type: "text", text: '{"items":[]}' }] })).toEqual({ items: [] });
     expect(() => readClaudeAnswer({ stop_reason: "max_tokens", content: [] })).toThrow("長すぎ");
     expect(() => readClaudeAnswer({ stop_reason: "refusal", content: [] })).toThrow();
+  });
+  it("Gemini の返事は、最後まで書けたときだけ使う", () => {
+    const parts = [{ text: "考え中", thought: true }, { text: '{"items":' }, { text: "[]}" }];
+    expect(readGeminiAnswer({ candidates: [{ finishReason: "STOP", content: { parts } }] })).toEqual({ items: [] });
+    expect(() => readGeminiAnswer({ candidates: [{ finishReason: "MAX_TOKENS" }] })).toThrow("長すぎ");
+    expect(() => readGeminiAnswer({})).toThrow();
   });
   it("答えの形は、どの object も項目がすべて必須で、余分な項目を許さない", () => {
     const walk = (s: Record<string, unknown>): void => {
