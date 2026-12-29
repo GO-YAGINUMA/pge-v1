@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 共通の枠：左にサイドメニュー（Phase 0 の3つ＋Coming Soon）、上にカテゴリーのタブと「＋ メモから一括更新」。
+ * 共通の枠：左にサイドメニュー（Phase 0 の4つ＋Coming Soon）、上にカテゴリーのタブと「＋ メモから一括更新」。
  * ドロワーとメモの窓もここに置き、どの画面からでも開けるようにする。
  */
 import Link from "next/link";
@@ -10,6 +10,7 @@ import {
   ChartGantt,
   FileText,
   FlaskConical,
+  History,
   LayoutDashboard,
   NotebookPen,
   Settings,
@@ -29,6 +30,7 @@ import { ALL_TAB_LABEL, countAlerts, sortedCategories } from "@/lib/view";
 const MENU = [
   { href: "/roadmap", label: "ロードマップ", icon: ChartGantt },
   { href: "/pm-board", label: "タスク進捗・滞留管理", icon: SquareKanban },
+  { href: "/changes", label: "変更ログ", icon: History },
   { href: "/settings", label: "設定・マスタ管理", icon: Settings },
 ] as const;
 

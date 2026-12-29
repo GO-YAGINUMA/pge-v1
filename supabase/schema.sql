@@ -78,6 +78,26 @@ insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
 create index if not exists initiative_tasks_initiative_id_idx on public.initiative_tasks (initiative_id);
 
+-- 変更ログ（いつ・何を・どう変えたか）。下の trigger が自動で書く。画面からは読むだけ
+create table if not exists public.change_logs (
+  log_id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  action text not null check (action in ('insert', 'update', 'delete', 'replace')),
+  table_name text not null,
+  row_id text,
+  title text not null default '',
+  -- プロジェクトと、その中のタスクの変更に入れる（消した後も読めるように、外部キーにはしない）
+  initiative_id text,
+  initiative_title text,
+  category_id text,
+  -- update は変わった列だけ。delete の before は消す前の行の全部、replace の before は入れ替える前の全データ
+  before jsonb,
+  after jsonb,
+  -- before・after に出てくる ID の、そのときの名前
+  names jsonb not null default '{}'
+);
+create index if not exists change_logs_initiative_id_idx on public.change_logs (initiative_id, log_id desc);
+
 -- ─── 全部を一度に読む ─────────────────────────────
 
 create or replace function public.pge_load() returns jsonb
@@ -92,6 +112,81 @@ language sql stable set search_path = '' as $$
     'me_member_id', (select me_member_id from public.app_settings where id = 1),
     'saved_at', (select saved_at from public.app_settings where id = 1)
   );
+$$;
+
+-- ─── 変更ログを書く・読む ─────────────────────────────
+
+create or replace function public.pge_log_change() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  -- 並び順と、画面が自動で付ける日時は記録しない
+  c_skip constant text[] := array['sort_order', 'created_at', 'updated_at', 'phase'];
+  o jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
+  n jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
+  r jsonb := coalesce(n, o);
+  v_before jsonb;
+  v_after jsonb;
+  v_names jsonb;
+  v_initiative_id text := r ->> 'initiative_id';
+  v_initiative_title text;
+  v_category_id text := coalesce(r ->> 'category_id', r ->> 'lead_category_id');
+begin
+  -- 全部を入れ替えるときは、pge_apply が1行だけ書く
+  if current_setting('pge.skip_log', true) = 'on' then return null; end if;
+
+  if tg_op = 'UPDATE' then
+    select jsonb_object_agg(e.key, o -> e.key), jsonb_object_agg(e.key, e.value) into v_before, v_after
+      from jsonb_each(n - c_skip) e where e.value is distinct from o -> e.key;
+    if v_after is null then return null; end if;
+  elsif tg_op = 'INSERT' then
+    v_after := n - c_skip;
+  else
+    v_before := o;
+  end if;
+
+  if tg_table_name = 'initiatives' then
+    v_initiative_title := r ->> 'title';
+  elsif tg_table_name = 'initiative_tasks' then
+    select i.title, i.lead_category_id into v_initiative_title, v_category_id
+      from public.initiatives i where i.initiative_id = v_initiative_id;
+  end if;
+
+  select jsonb_object_agg(x.id, x.name) into v_names from (
+    select member_id as id, name from public.members
+    union all select category_id, name from public.categories
+    union all select lane_id, name || case when code <> '' then '（' || code || '）' else '' end from public.lanes
+  ) x where position(to_jsonb(x.id)::text in concat(v_before::text, v_after::text)) > 0;
+
+  insert into public.change_logs (action, table_name, row_id, title, initiative_id, initiative_title, category_id, before, after, names)
+    values (lower(tg_op), tg_table_name, r ->> tg_argv[0], coalesce(r ->> 'title', r ->> 'name', ''),
+      v_initiative_id, v_initiative_title, v_category_id, v_before, v_after, coalesce(v_names, '{}'));
+  return null;
+end;
+$$;
+
+create or replace trigger pge_log after insert or update or delete on public.categories
+  for each row execute function public.pge_log_change('category_id');
+create or replace trigger pge_log after insert or update or delete on public.lanes
+  for each row execute function public.pge_log_change('lane_id');
+create or replace trigger pge_log after insert or update or delete on public.members
+  for each row execute function public.pge_log_change('member_id');
+create or replace trigger pge_log after insert or update or delete on public.initiatives
+  for each row execute function public.pge_log_change('initiative_id');
+create or replace trigger pge_log after insert or update or delete on public.initiative_tasks
+  for each row execute function public.pge_log_change('task_id');
+create or replace trigger pge_log after insert or update or delete on public.milestones
+  for each row execute function public.pge_log_change('milestone_id');
+
+-- 新しい順に p_limit 件。p_before はその log_id より前、p_initiative_id はそのプロジェクト（中のタスクも含む）だけ
+create or replace function public.pge_logs(p_initiative_id text default null, p_before bigint default null, p_limit integer default 200) returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce(jsonb_agg(
+    case when l.action = 'replace' then to_jsonb(l) - 'before' else to_jsonb(l) end order by l.log_id desc), '[]')
+  from (
+    select * from public.change_logs
+    where (p_initiative_id is null or initiative_id = p_initiative_id) and (p_before is null or log_id < p_before)
+    order by log_id desc limit least(greatest(p_limit, 1), 1001)
+  ) l;
 $$;
 
 -- ─── 変わった分だけをまとめて書く（途中で失敗したら、全部なかったことになる） ───────────
@@ -118,6 +213,11 @@ begin
   end if;
 
   if coalesce((p_changes ->> 'replace')::boolean, false) then
+    insert into public.change_logs (action, table_name, title, before, after) values ('replace', 'all', '全データ', public.pge_load(),
+      jsonb_build_object('initiatives', jsonb_array_length(coalesce(u -> 'initiatives', '[]')),
+        'initiative_tasks', jsonb_array_length(coalesce(u -> 'initiative_tasks', '[]')),
+        'milestones', jsonb_array_length(coalesce(u -> 'milestones', '[]'))));
+    perform set_config('pge.skip_log', 'on', true);
     delete from public.initiative_tasks where task_id is not null;
     delete from public.milestones where milestone_id is not null;
     delete from public.initiatives where initiative_id is not null;
@@ -190,9 +290,17 @@ begin
   end loop;
 end $$;
 
+-- 変更ログは足すことと読むことだけ（書き換え・削除はできない）
+alter table public.change_logs enable row level security;
+revoke all on public.change_logs from anon, authenticated, service_role;
+grant select, insert on public.change_logs to service_role;
+
 revoke all on function public.pge_load() from public, anon, authenticated;
 revoke all on function public.pge_apply(jsonb) from public, anon, authenticated;
+revoke all on function public.pge_logs(text, bigint, integer) from public, anon, authenticated;
+revoke all on function public.pge_log_change() from public, anon, authenticated;
 grant execute on function public.pge_load() to service_role;
+grant execute on function public.pge_logs(text, bigint, integer) to service_role;
 grant execute on function public.pge_apply(jsonb) to service_role;
 
 notify pgrst, 'reload schema';

@@ -3,16 +3,17 @@
  * データは Supabase にあり、サーバーの /api/data を通して読み書きする（鍵はサーバーだけが持つ）。
  * メモの窓の状態だけは、PC ごとにブラウザ（localStorage）へ残す。
  */
+import type { ChangeLog } from "@/lib/change-log";
 import { wholeData, type ChangeSet } from "@/lib/changes";
 import { isValidDate, nowJst } from "@/lib/dates";
 import { SyncError, type Transport } from "@/lib/sync";
 import { SCHEMA_VERSION, WORK_STATUSES, type PgeData } from "@/lib/types";
 import type { WinRect } from "@/lib/window-rect";
 
-async function request<T>(init?: RequestInit): Promise<T> {
+async function request<T>(init?: RequestInit, url = "/api/data"): Promise<T> {
   let res: Response;
   try {
-    res = await fetch("/api/data", { cache: "no-store", signal: AbortSignal.timeout(15_000), ...init });
+    res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000), ...init });
   } catch {
     throw new SyncError("インターネットにつながっていないか、サーバーから返事がありません", "network");
   }
@@ -31,6 +32,14 @@ export const remote: Transport = {
   save: post,
   replace: (data, expectEmpty) => post({ ...wholeData(data), replace: true, expect_empty: expectEmpty }),
 };
+
+/** 変更ログ（新しい順）。initiativeId を渡すと、そのプロジェクトと中のタスクだけ */
+export function loadLogs(q: { initiativeId?: string; before?: number; limit: number }): Promise<{ logs: ChangeLog[]; more: boolean }> {
+  const p = new URLSearchParams({ limit: String(q.limit) });
+  if (q.initiativeId) p.set("initiative", q.initiativeId);
+  if (q.before) p.set("before", String(q.before));
+  return request(undefined, `/api/logs?${p}`);
+}
 
 /** Supabase へ移す前に、このブラウザへ保存していたデータ。予備として残してあり、読むだけで書き換えない */
 export function loadBrowserData(): PgeData | null {

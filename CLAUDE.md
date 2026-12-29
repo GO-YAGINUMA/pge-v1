@@ -9,6 +9,7 @@
 - **外部ツール連携（BigQuery / HubSpot / Slack 等）は Phase 0 では入れない。**
 - **データの読み書きは、画面側は `lib/storage.ts`、サーバー側は `lib/supabase.ts` だけ**。画面からの変更は `lib/ops.ts` の純粋な関数を `useStore().update` で通す（見るだけのときは false が返るので、「追加しました」などを出す前に確かめる）。
 - **Supabase の秘密の鍵（`SUPABASE_SECRET_KEY`）はサーバーだけ**。`NEXT_PUBLIC_` を付けない、`lib/supabase.ts` を画面から読み込まない。Vercel では Production だけに入れる（プレビューから本番のデータを書き換えないため）。
+- 変更ログ（`change_logs`）は Supabase の trigger が書く。画面やサーバーからは書かない・消さない。項目を足したら `lib/change-log.ts` の `FIELD_LABEL` にも名前を足す。
 - 表や列を変えるときは、`supabase/schema.sql`・`lib/types.ts`・`lib/changes.ts` の3つをそろえて直す。
 - 滞留の判定は `lib/stagnation.ts` だけに置く。色だけでなく文字（鈍化・頓挫リスク）でも示す。
 - 公開系の Vercel では `BASIC_AUTH_USER`・`BASIC_AUTH_PASSWORD` が無いと開かない（`proxy.ts`）。
@@ -30,6 +31,9 @@
 | 11 | つながらないとき | 見るだけにする。保存に失敗した変更は手元に残し「もう一度保存する」を出す（Vol.13） |
 | 12 | ブラウザの中の以前のデータ | 予備として残す（`pge-app:data:v1`。読むだけで書き換えない。Vol.13） |
 | 13 | 書きかけのメモ | PC 間で共有しない（Vol.13） |
+| 14 | 変更ログを見る場所 | 「変更ログ」の画面（`/changes`。はじめはプロジェクトごと、新しい順に切り替え可）と、プロジェクトの詳細の「変更の履歴」（Vol.14） |
+| 15 | 変更ログに残すもの | プロジェクト・タスク・マイルストーン・設定（カテゴリー・レーン・メンバー）の追加・変更・削除。並び順は残さない。全部の入れ替えは1行（Vol.14） |
+| 16 | ログから元に戻す | まずは見るだけ。消す前の行・入れ替える前の全データも記録してあるので、後から足せる（Vol.14） |
 
 実装で決めたこと（変えるときはユーザーに確認）：
 - 完了・保留は滞留を判定しない。親プロジェクトのアラートは、自分と配下の終わっていないタスクのいちばん悪いもの。
@@ -50,6 +54,7 @@
 - 初期データ：`lib/seed.ts`（2027年1〜5月。マイルストーン3・親プロジェクト8）
 - 保存の流れ：`components/store/DataStore.tsx` → `lib/sync.ts`（画面と保存先をそろえる）→ `lib/changes.ts`（変わった分だけ取り出す）→ `lib/storage.ts` → `app/api/data/route.ts` → `lib/supabase.ts` → Supabase の関数 `pge_load`・`pge_apply`（`supabase/schema.sql`）
 - 保存先が空のとき：`components/store/FirstRun.tsx`（控えの JSON・ブラウザのデータ・初期データから選ぶ）
+- 変更ログ：`supabase/schema.sql` の `pge_log_change`（trigger）・`pge_logs` → `app/api/logs/route.ts` → `lib/storage.ts` の `loadLogs` → `components/changes`。画面の言葉は `lib/change-log.ts`
 - 操作：`lib/ops.ts`、表示用の計算：`lib/view.ts`、滞留：`lib/stagnation.ts`
 - メモから一括更新：`lib/memo.ts`（簡易パース・LLM の答えの確かめ・反映）、`lib/llm.ts`（Claude か Gemini）、`app/api/memo-parse/route.ts`
 - 画面：`components/shell/AppShell.tsx`（サイドメニュー・カテゴリータブ・メモボタン）、`components/roadmap`・`components/pm`・`components/settings`・`components/drawer`・`components/memo`

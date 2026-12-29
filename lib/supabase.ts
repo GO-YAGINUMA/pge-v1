@@ -2,6 +2,7 @@
  * Supabase とのやりとり（サーバーだけで使う。app/api/data/route.ts から呼ぶ）。
  * 秘密の鍵はここでしか読まない。画面のファイルからは読み込まないこと。
  */
+import type { ChangeLog } from "@/lib/change-log";
 import type { ChangeSet } from "@/lib/changes";
 import { nowJst } from "@/lib/dates";
 import { SCHEMA_VERSION, type PgeData } from "@/lib/types";
@@ -81,4 +82,10 @@ export async function loadFromDb(): Promise<PgeData> {
 
 export async function applyToDb(changes: ChangeSet & { replace?: boolean; expect_empty?: boolean }): Promise<string> {
   return toJst((await rpc("pge_apply", { p_changes: changes })) as string);
+}
+
+/** 変更ログ（新しい順）。1件多く読んで、続きがあるかを確かめる */
+export async function loadLogsFromDb(q: { initiative_id: string | null; before: number | null; limit: number }): Promise<{ logs: ChangeLog[]; more: boolean }> {
+  const rows = (await rpc("pge_logs", { p_initiative_id: q.initiative_id, p_before: q.before, p_limit: q.limit + 1 })) as ChangeLog[];
+  return { logs: rows.slice(0, q.limit).map((l) => ({ ...l, at: toJst(l.at) })), more: rows.length > q.limit };
 }

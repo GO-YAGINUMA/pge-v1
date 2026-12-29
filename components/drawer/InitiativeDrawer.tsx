@@ -6,6 +6,7 @@
  */
 import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { InitiativeHistory } from "@/components/changes/InitiativeHistory";
 import { DrawerFrame } from "@/components/drawer/DrawerFrame";
 import { useStore } from "@/components/store/DataStore";
 import { useNav, type DrawerTarget } from "@/components/store/useNav";
@@ -212,6 +213,8 @@ export function InitiativeDrawer({ target }: { target: Target }) {
             タスクを動かすと、親プロジェクトの最終更新日も進みます（滞留アラートが消えます）。5営業日で🟡鈍化、7営業日か期限超過で🔴頓挫リスク。
           </p>
         </section>
+
+        <InitiativeHistory key={ini.initiative_id} initiativeId={ini.initiative_id} />
       </div>
     </DrawerFrame>
   );
