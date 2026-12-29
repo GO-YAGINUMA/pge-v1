@@ -186,7 +186,7 @@ function Card({ ini, stall, onOpen }: { ini: Initiative; stall: InitiativeStall;
       <div className="text-[13px] font-bold leading-snug">{ini.title}</div>
       {collab && <div className="mt-0.5 text-[10px] font-bold text-ink-muted">{collab}</div>}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
-        <span>🏐 {memberName(data, ini.ball_holder_id)}</span>
+        <span>ボール：<b className="text-ink">{memberName(data, ini.ball_holder_id)}</b></span>
         <span>期限 {fmtShort(ini.end_date)}</span>
         <span>更新 {idle}営業日前</span>
       </div>

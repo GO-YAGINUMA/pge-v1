@@ -58,9 +58,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               const Icon = m.icon;
               const badge =
                 m.href === "/pm-board" && allAlerts.stalled + allAlerts.slowing > 0 ? (
-                  <span className="ml-auto flex gap-1 text-[10px] font-bold">
-                    {allAlerts.stalled > 0 && <span className="rounded bg-health-red-bg px-1 text-health-red">頓挫 {allAlerts.stalled}</span>}
-                    {allAlerts.slowing > 0 && <span className="rounded bg-health-yellow-bg px-1 text-health-yellow">鈍化 {allAlerts.slowing}</span>}
+                  <span className="ml-auto flex shrink-0 gap-1 text-[10px] font-bold">
+                    {allAlerts.stalled > 0 && <span className="rounded bg-health-red-bg px-1 text-health-red" title="頓挫リスク">🔴{allAlerts.stalled}</span>}
+                    {allAlerts.slowing > 0 && <span className="rounded bg-health-yellow-bg px-1 text-health-yellow" title="鈍化">🟡{allAlerts.slowing}</span>}
                   </span>
                 ) : null;
               return (
@@ -68,12 +68,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Link
                     href={hrefFor(m.href)}
                     className={cx(
-                      "flex items-center gap-2 rounded-md px-3 py-2 text-[13px]",
+                      "flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-[13px]",
                       active ? "bg-accent/12 font-bold text-accent-strong" : "text-ink hover:bg-surface-sub",
                     )}
                     aria-current={active ? "page" : undefined}
                   >
-                    <Icon size={16} aria-hidden />
+                    <Icon size={16} aria-hidden className="shrink-0" />
                     {m.label}
                     {badge}
                   </Link>

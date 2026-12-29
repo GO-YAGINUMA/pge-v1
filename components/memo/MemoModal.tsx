@@ -91,7 +91,7 @@ export function MemoModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/30 p-6">
-      <div role="dialog" aria-modal aria-label="メモから一括更新" className="w-full max-w-[1100px] rounded-xl bg-surface shadow-2xl">
+      <div role="dialog" aria-modal aria-label="メモから一括更新" className="w-full max-w-[1240px] rounded-xl bg-surface shadow-2xl">
         <div className="flex items-center gap-2 border-b border-line px-5 py-3">
           <WandSparkles size={18} className="text-accent" />
           <h2 className="text-[15px] font-bold">メモから一括更新</h2>
@@ -136,7 +136,7 @@ export function MemoModal({ onClose }: { onClose: () => void }) {
               <span className="ml-auto text-ink-muted">反映する {included} / {items.length} 件</span>
             </div>
             <div className="overflow-x-auto rounded-md border border-line">
-              <table className="w-full min-w-[1000px] text-[12px]">
+              <table className="w-full text-[12px]">
                 <thead className="bg-surface-sub text-left text-[11px] text-ink-muted">
                   <tr>
                     <th className="px-2 py-2">反映</th>
@@ -162,7 +162,7 @@ export function MemoModal({ onClose }: { onClose: () => void }) {
                         </td>
                         <td className="px-2 py-2">
                           <select
-                            className={cx("input input-sm w-44 font-bold", it.action === "create" ? "text-health-green" : "text-[#2c5ea8]")}
+                            className={cx("input input-sm w-36 font-bold", it.action === "create" ? "text-health-green" : "text-[#2c5ea8]")}
                             value={it.action === "update" && it.target_id ? `update:${it.target_id}` : "create"}
                             onChange={(e) => {
                               const v = e.target.value;
@@ -179,14 +179,14 @@ export function MemoModal({ onClose }: { onClose: () => void }) {
                           </select>
                         </td>
                         <td className="px-2 py-2">
-                          <select className="input input-sm w-36" value={it.kind} onChange={(e) => patch(it.key, { kind: e.target.value as MemoPlanItem["kind"] })}>
+                          <select className="input input-sm w-32" value={it.kind} onChange={(e) => patch(it.key, { kind: e.target.value as MemoPlanItem["kind"] })}>
                             <option value="project">プロジェクト</option>
                             <option value="milestone">◆ マイルストーン</option>
                           </select>
                         </td>
                         <td className="px-2 py-2">
                           <input
-                            className="input input-sm w-64"
+                            className="input input-sm w-48"
                             value={it.title}
                             disabled={it.action === "update"}
                             title={it.action === "update" ? "既存の変更では名前は変えません（日付・カテゴリー・レーンを変えます）" : undefined}
@@ -194,7 +194,7 @@ export function MemoModal({ onClose }: { onClose: () => void }) {
                           />
                         </td>
                         <td className="px-2 py-2">
-                          <select className="input input-sm w-44" value={it.category_id} onChange={(e) => patch(it.key, { category_id: e.target.value })}>
+                          <select className="input input-sm w-36" value={it.category_id} onChange={(e) => patch(it.key, { category_id: e.target.value })}>
                             {sortedCategories(data).map((c) => (
                               <option key={c.category_id} value={c.category_id}>
                                 {c.name}
@@ -203,7 +203,7 @@ export function MemoModal({ onClose }: { onClose: () => void }) {
                           </select>
                         </td>
                         <td className="px-2 py-2">
-                          <select className="input input-sm w-40" value={it.lane_id} disabled={it.kind === "milestone"} onChange={(e) => patch(it.key, { lane_id: e.target.value })}>
+                          <select className="input input-sm w-32" value={it.lane_id} disabled={it.kind === "milestone"} onChange={(e) => patch(it.key, { lane_id: e.target.value })}>
                             {lanesOf(data, it.category_id).map((l) => (
                               <option key={l.lane_id} value={l.lane_id}>
                                 {l.name}
