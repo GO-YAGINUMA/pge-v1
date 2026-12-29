@@ -1,7 +1,7 @@
 # pge-v1 — CLAUDE.md
 
 **PGE（Project Growth Engine）Phase 0（MVP）**：経営企画（八木沼さん）が毎日実務で使う「ロードマップ作成・更新 ＆ タスク進捗・滞留管理ツール」。
-テスト運用しながら順次アップデートする。直近の引き継ぎメモは `docs/handoff-vol14.md`。本番は https://pge-v1.vercel.app 。PoC 001（CASHIER のデモ UI）は別リポジトリ `GO-YAGINUMA/cge-dashboard`（参考にするだけ。ここには持ち込まない）。
+テスト運用しながら順次アップデートする。直近の引き継ぎメモは `docs/handoff-vol15.md`。本番は https://pge-v1.vercel.app 。PoC 001（CASHIER のデモ UI）は別リポジトリ `GO-YAGINUMA/cge-dashboard`（参考にするだけ。ここには持ち込まない）。
 
 ## 厳守事項
 
