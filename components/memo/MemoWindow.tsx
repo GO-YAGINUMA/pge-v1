@@ -13,7 +13,7 @@ import { useEffect, useState, type KeyboardEvent, type PointerEvent, type ReactN
 import { createPortal } from "react-dom";
 import type { usePipWindow } from "@/components/memo/usePipWindow";
 import { useStore } from "@/components/store/DataStore";
-import { Button, TaskDatesWarning, cx } from "@/components/ui";
+import { Button, DateInput, TaskDatesWarning, cx } from "@/components/ui";
 import {
   SKIP_LABEL,
   applyMemoPlan,
@@ -416,17 +416,11 @@ export function MemoWindow({
                         </Field>
                       )}
                       <Field label={it.kind === "milestone" ? "日付" : "開始日"} className="grow basis-32">
-                        <input type="date" className="input input-sm" value={it.start_date} onChange={(e) => e.target.value && patch(it.key, { start_date: e.target.value })} />
+                        <DateInput required className="input-sm" value={it.start_date} onCommit={(v) => v && patch(it.key, { start_date: v })} />
                       </Field>
                       {it.kind === "project" && (
                         <Field label="終了日" className="grow basis-32">
-                          <input
-                            type="date"
-                            className="input input-sm"
-                            value={it.end_date}
-                            min={it.start_date}
-                            onChange={(e) => e.target.value && patch(it.key, { end_date: e.target.value })}
-                          />
+                          <DateInput required className="input-sm" value={it.end_date} min={it.start_date} onCommit={(v) => v && patch(it.key, { end_date: v })} />
                         </Field>
                       )}
                       {it.kind === "project" && (
@@ -457,10 +451,10 @@ export function MemoWindow({
                                     <HolderSelect data={data} value={t.ball_holder_id} empty="未設定" onChange={(id) => patchTask(it.key, t.key, { ball_holder_id: id })} />
                                   </Field>
                                   <Field label="開始日" className="grow basis-32">
-                                    <input type="date" className="input input-sm" value={t.start_date ?? ""} onChange={(e) => patchTask(it.key, t.key, { start_date: e.target.value || null })} />
+                                    <DateInput className="input-sm" value={t.start_date} onCommit={(start_date) => patchTask(it.key, t.key, { start_date })} />
                                   </Field>
                                   <Field label="期限" className="grow basis-32">
-                                    <input type="date" className="input input-sm" value={t.due_date ?? ""} min={t.start_date ?? undefined} onChange={(e) => patchTask(it.key, t.key, { due_date: e.target.value || null })} />
+                                    <DateInput className="input-sm" value={t.due_date} min={t.start_date ?? undefined} onCommit={(due_date) => patchTask(it.key, t.key, { due_date })} />
                                   </Field>
                                 </div>
                                 <TaskDatesWarning task={t} />

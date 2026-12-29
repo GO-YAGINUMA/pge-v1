@@ -8,7 +8,7 @@ import { Columns3, List, Plus } from "lucide-react";
 import { useMemo, useState, type DragEvent } from "react";
 import { useStore } from "@/components/store/DataStore";
 import { useNav } from "@/components/store/useNav";
-import { Button, CategoryTag, MemberSelect, NewBadge, StallBadge, StatusChip, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
+import { Button, CategoryTag, DateInput, MemberSelect, NewBadge, StallBadge, StatusChip, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
 import { businessDaysBetween, toDateOnly } from "@/lib/business-days";
 import { fmtShort } from "@/lib/dates";
 import { isNew } from "@/lib/new-mark";
@@ -311,22 +311,20 @@ function ListView({
                       />
                     </td>
                     <td className="px-2 py-1.5">
-                      <input
-                        type="date"
-                        aria-label="開始日"
-                        className="input input-sm w-auto"
-                        value={t.start_date ?? ""}
-                        onChange={(e) => update((d, now) => updateTask(d, t.task_id, { start_date: e.target.value || null }, now))}
+                      <DateInput
+                        ariaLabel="開始日"
+                        className="input-sm w-auto"
+                        value={t.start_date}
+                        onCommit={(start_date) => update((d, now) => updateTask(d, t.task_id, { start_date }, now))}
                       />
                     </td>
                     <td className="px-2 py-1.5">
-                      <input
-                        type="date"
-                        aria-label="期限"
+                      <DateInput
+                        ariaLabel="期限"
                         min={t.start_date ?? undefined}
-                        className="input input-sm w-auto"
-                        value={t.due_date ?? ""}
-                        onChange={(e) => update((d, now) => updateTask(d, t.task_id, { due_date: e.target.value || null }, now))}
+                        className="input-sm w-auto"
+                        value={t.due_date}
+                        onCommit={(due_date) => update((d, now) => updateTask(d, t.task_id, { due_date }, now))}
                       />
                       <TaskDatesWarning task={t} />
                     </td>

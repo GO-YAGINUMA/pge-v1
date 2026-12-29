@@ -122,7 +122,7 @@ export interface Milestone {
 
 /**
  * 「今日」に入れたもの（`todos`）。子タスクを選んだもの（task_id あり）と、その場で書き足した用事（task_id なし）。
- * 終わるまで翌日に持ち越す。子タスクのほうは、完了かどうかを子タスクの状態で見る（ここには持たない）。
+ * 終わるまで翌日に持ち越す。子タスクのほうは、完了かどうかを子タスクの状態で見る（ここには終えた日だけを控える）。
  */
 export interface Todo {
   todo_id: TodoId;
@@ -133,7 +133,7 @@ export interface Todo {
   title: string;
   /** 「今日」に入れた日 */
   added_on: string;
-  /** 用事を終えた日。子タスクのときは使わない */
+  /** 終えた日。子タスクのときは、完了にした日（戻すと null） */
   done_on: string | null;
   sort_order: number;
   created_at: string;

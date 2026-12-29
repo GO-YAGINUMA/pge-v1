@@ -25,7 +25,8 @@ export function todayItems(data: PgeData, today: string): TodayItem[] {
       const task = todo.task_id ? (data.initiative_tasks.find((t) => t.task_id === todo.task_id) ?? null) : null;
       if (todo.task_id && !task) return [];
       const done = task ? task.status === "done" : todo.done_on !== null;
-      const doneOn = task ? toDateOnly(task.updated_at) : todo.done_on;
+      // 終えた日を控えていない子タスク（Vol.18 までに完了にしたもの）は、最終更新日で見る
+      const doneOn = todo.done_on ?? (task && toDateOnly(task.updated_at));
       if (done && doneOn !== today) return [];
       return [
         {

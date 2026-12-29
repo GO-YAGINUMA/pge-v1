@@ -6,7 +6,8 @@
  */
 import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
-import { CommitInput, MemberSelect, NewBadge, SectionTitle, StallBadge, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
+import { CommitInput, DateInput, MemberSelect, NewBadge, SectionTitle, StallBadge, StatusSelect, TaskDatesWarning, cx } from "@/components/ui";
+import { MAX_DATE, isPlanDate } from "@/lib/dates";
 import { buildMemoContext, parseTaskLines } from "@/lib/memo";
 import type { Stall } from "@/lib/stagnation";
 import type { InitiativeTask, PgeData } from "@/lib/types";
@@ -20,6 +21,8 @@ export interface TaskRow extends TaskFields {
 }
 
 const COLS = "grid grid-cols-[18px_minmax(180px,1fr)_88px_136px_124px_124px_66px] items-center gap-x-1.5";
+/** 年を打っている途中の値は入れない */
+const planDate = (s: string) => (isPlanDate(s) ? s : null);
 const EMPTY = { title: "", start_date: "", due_date: "" };
 
 export function TaskTable({
@@ -46,7 +49,7 @@ export function TaskTable({
   onMove: (key: string, dir: -1 | 1) => void;
   /** メンバーを足して、その ID を返す */
   onAddMember: (name: string) => string | null;
-  /** まだ追加していない書きかけの行（プロジェクトの追加画面で、一緒に入れるため） */
+  /** まだ追加していない書きかけの行（追加画面では一緒に入れ、詳細では閉じるときに入れる） */
   onPending?: (task: NewTask | null) => void;
 }) {
   const [draft, setDraft] = useState(EMPTY);
@@ -57,7 +60,7 @@ export function TaskTable({
   const holderNow = holder === undefined ? defaultHolder : holder;
 
   const toTask = (d: typeof EMPTY, h: string | null): NewTask | null =>
-    d.title.trim() ? { title: d.title.trim(), ball_holder_id: h, start_date: d.start_date || null, due_date: d.due_date || null } : null;
+    d.title.trim() ? { title: d.title.trim(), ball_holder_id: h, start_date: planDate(d.start_date), due_date: planDate(d.due_date) } : null;
   const change = (patch: Partial<typeof EMPTY>) => {
     const next = { ...draft, ...patch };
     setDraft(next);
@@ -135,8 +138,8 @@ export function TaskTable({
                       if (id) onPatch(r.key, { ball_holder_id: id });
                     }}
                   />
-                  <input type="date" aria-label="開始日" className={cx("input input-sm", !r.start_date && "text-ink-muted")} value={r.start_date ?? ""} onChange={(e) => onPatch(r.key, { start_date: e.target.value || null })} />
-                  <input type="date" aria-label="期限" className={cx("input input-sm", !r.due_date && "text-ink-muted")} min={r.start_date ?? undefined} value={r.due_date ?? ""} onChange={(e) => onPatch(r.key, { due_date: e.target.value || null })} />
+                  <DateInput ariaLabel="開始日" className={cx("input-sm", !r.start_date && "text-ink-muted")} value={r.start_date} onCommit={(start_date) => onPatch(r.key, { start_date })} />
+                  <DateInput ariaLabel="期限" className={cx("input-sm", !r.due_date && "text-ink-muted")} min={r.start_date ?? undefined} value={r.due_date} onCommit={(due_date) => onPatch(r.key, { due_date })} />
                   <div className="flex justify-end text-ink-muted">
                     <IconButton label="上へ" disabled={idx === 0} onClick={() => onMove(r.key, -1)}>
                       <ChevronUp size={14} />
@@ -181,8 +184,8 @@ export function TaskTable({
                 if (id) changeHolder(id);
               }}
             />
-            <input type="date" aria-label="追加する子タスクの開始日" className={cx("input input-sm", !draft.start_date && "text-ink-muted")} value={draft.start_date} onChange={(e) => change({ start_date: e.target.value })} onKeyDown={onEnter} />
-            <input type="date" aria-label="追加する子タスクの期限" className={cx("input input-sm", !draft.due_date && "text-ink-muted")} min={draft.start_date || undefined} value={draft.due_date} onChange={(e) => change({ due_date: e.target.value })} onKeyDown={onEnter} />
+            <input type="date" max={MAX_DATE} aria-label="追加する子タスクの開始日" className={cx("input input-sm", !draft.start_date && "text-ink-muted")} value={draft.start_date} onChange={(e) => change({ start_date: e.target.value })} onKeyDown={onEnter} />
+            <input type="date" max={MAX_DATE} aria-label="追加する子タスクの期限" className={cx("input input-sm", !draft.due_date && "text-ink-muted")} min={draft.start_date || undefined} value={draft.due_date} onChange={(e) => change({ due_date: e.target.value })} onKeyDown={onEnter} />
             <button type="button" disabled={!draft.title.trim()} onClick={submit} className="rounded-md bg-accent px-2 py-1 text-[12px] font-bold text-white hover:bg-accent-strong disabled:opacity-40">
               追加
             </button>

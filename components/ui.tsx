@@ -1,8 +1,9 @@
 "use client";
 
 /** 画面で使い回す小さな部品 */
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { textColor } from "@/lib/color";
+import { MAX_DATE, isPlanDate } from "@/lib/dates";
 import { STALL_LABEL, type Stall, type StallLevel } from "@/lib/stagnation";
 import type { Category, PgeData, WorkStatus } from "@/lib/types";
 import { WORK_STATUSES, WORK_STATUS_LABEL } from "@/lib/types";
@@ -223,6 +224,70 @@ export function CommitInput({
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         if (e.key === "Escape") setDraft(value);
       }}
+    />
+  );
+}
+
+/**
+ * 保存につながる日付の欄。手で打っている間は手元で持ち、欄を離れる・Enter・Esc で確定する（途中の年や月を保存しないため）。
+ * カレンダーから選んだときは、すぐ確定する。日付として読めないもの・あり得ない年は、元の日付に戻す。
+ */
+export function DateInput({
+  value,
+  onCommit,
+  required,
+  className,
+  min,
+  ariaLabel,
+}: {
+  value: string | null;
+  onCommit: (v: string | null) => void;
+  /** 空にできない（空にしたら元の日付に戻す） */
+  required?: boolean;
+  className?: string;
+  min?: string;
+  ariaLabel?: string;
+}) {
+  const saved = value ?? "";
+  const [draft, setDraft] = useState(saved);
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setDraft(saved);
+  }
+  const typing = useRef(false);
+  const commit = (el: HTMLInputElement) => {
+    typing.current = false;
+    const v = el.value;
+    if (v === saved && !el.validity.badInput) return;
+    if (el.validity.badInput || (v ? !isPlanDate(v) : required)) {
+      // 一部だけ消した欄は value が空のままなので、直接入れ直す
+      el.value = saved;
+      setDraft(saved);
+      return;
+    }
+    onCommit(v || null);
+  };
+  return (
+    <input
+      type="date"
+      aria-label={ariaLabel}
+      className={cx("input", className)}
+      min={min}
+      max={MAX_DATE}
+      value={draft}
+      onPointerDown={() => {
+        typing.current = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === "Escape") commit(e.currentTarget);
+        else if (e.key !== "Tab") typing.current = true;
+      }}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        if (!typing.current) commit(e.target);
+      }}
+      onBlur={(e) => commit(e.target)}
     />
   );
 }

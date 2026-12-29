@@ -94,6 +94,14 @@ export function fmtShort(date: string | null | undefined): string {
   return `${Number(m)}/${Number(d)}`;
 }
 
+/** 日付の欄に入れられるいちばん後の日（年を4桁までにするためにも使う） */
+export const MAX_DATE = "2099-12-31";
+
+/** 予定の日付としてあり得るか。年を打っている途中の値（0002年・0202年など）を見分ける */
+export function isPlanDate(s: unknown): s is string {
+  return isValidDate(s) && s >= "2000-01-01" && s <= MAX_DATE;
+}
+
 export function isValidDate(s: unknown): s is string {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const t = Date.parse(`${s}T00:00:00Z`);

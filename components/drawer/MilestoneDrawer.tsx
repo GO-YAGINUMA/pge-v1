@@ -7,8 +7,8 @@ import { DrawerFrame } from "@/components/drawer/DrawerFrame";
 import { revealOnRoadmap } from "@/components/roadmap/reveal";
 import { useStore } from "@/components/store/DataStore";
 import { useNav, type DrawerTarget } from "@/components/store/useNav";
-import { Button, CategoryTag, CommitInput, Field, NewBadge } from "@/components/ui";
-import { fmtDate } from "@/lib/dates";
+import { Button, CategoryTag, CommitInput, DateInput, Field, NewBadge } from "@/components/ui";
+import { MAX_DATE, fmtDate, isPlanDate } from "@/lib/dates";
 import { isNew } from "@/lib/new-mark";
 import { createMilestone, deleteMilestone, newId, updateMilestone, type MilestoneDraft } from "@/lib/ops";
 import { categoryOf, sortedCategories } from "@/lib/view";
@@ -24,7 +24,7 @@ export function MilestoneDrawer({ target }: { target: Target }) {
   const [draft, setDraft] = useState<MilestoneDraft>({ title: "", date: today, category_id: initialCat, lane_id: null, note: "" });
 
   if (target.kind === "new_milestone") {
-    const ok = draft.title.trim() && draft.date;
+    const ok = draft.title.trim() && isPlanDate(draft.date);
     return (
       <DrawerFrame
         onClose={close}
@@ -56,7 +56,7 @@ export function MilestoneDrawer({ target }: { target: Target }) {
             </Field>
           </div>
           <Field label="日付">
-            <input type="date" className="input" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
+            <input type="date" max={MAX_DATE} className="input" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
           </Field>
           <span />
           <CategoryLaneFields laneOptional data={data} categoryId={draft.category_id} laneId={draft.lane_id} onChange={(c, l) => setDraft({ ...draft, category_id: c, lane_id: l || null })} />
@@ -108,7 +108,7 @@ export function MilestoneDrawer({ target }: { target: Target }) {
     >
       <div className="grid grid-cols-2 gap-3">
         <Field label="日付">
-          <input type="date" className="input" value={ms.date} onChange={(e) => e.target.value && patch({ date: e.target.value })} />
+          <DateInput required value={ms.date} onCommit={(v) => v && patch({ date: v })} />
         </Field>
         <span />
         <CategoryLaneFields laneOptional data={data} categoryId={ms.category_id} laneId={ms.lane_id} onChange={(c, l) => patch({ category_id: c, lane_id: l || null })} />

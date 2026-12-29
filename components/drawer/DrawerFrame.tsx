@@ -23,7 +23,8 @@ export function DrawerFrame({
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      // 日本語の変換を取りやめる Esc では閉じない
+      if (e.key === "Escape" && !e.isComposing) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

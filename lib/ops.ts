@@ -106,8 +106,16 @@ export function updateTask(
 ): PgeData {
   const task = data.initiative_tasks.find((t) => t.task_id === taskId);
   if (!task) return data;
+  const done = (patch.status ?? task.status) === "done";
+  // 終えた日は「今日」の側に控える。前から完了のもの（Vol.18 までの分）は、最終更新日が進む前の日付を使う
+  const doneOn = (task.status === "done" ? task.updated_at : now).slice(0, 10);
   return {
     ...data,
+    todos: data.todos.map((x) => {
+      if (x.task_id !== taskId) return x;
+      const done_on = done ? (x.done_on ?? doneOn) : null;
+      return done_on === x.done_on ? x : { ...x, done_on, updated_at: now };
+    }),
     initiative_tasks: data.initiative_tasks.map((t) => (t.task_id === taskId ? { ...t, ...patch, updated_at: now } : t)),
     initiatives: touchInitiative(data, task.initiative_id, now),
   };

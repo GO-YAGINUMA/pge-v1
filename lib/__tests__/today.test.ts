@@ -44,3 +44,21 @@ it("メンバーを消すと、その人の「今日」だけ消える", () => {
   const d = addTodo({ ...addMember(me, "佐藤", "", "m9"), me_member_id: "m9" }, { title: "佐藤の用事" }, D12, "b");
   expect(deleteMember({ ...d, me_member_id: me.me_member_id }, "m9").todos.map((t) => t.todo_id)).toEqual(["a"]);
 });
+
+it("完了にした子タスクを後の日に直しても、「終わったもの」にまた出ない", () => {
+  let d = toggleTodo(addTodo(base(), { task_id: "t1" }, D12, "a"), "a", D12);
+  d = updateTask(d, "t1", { title: "名前を直した" }, D13);
+  expect(todayItems(d, "2027-01-13")).toEqual([]);
+  // 戻せばまた出て、終え直した日の分になる
+  d = updateTask(d, "t1", { status: "in_progress" }, D13);
+  expect(todayItems(d, "2027-01-13")[0].done).toBe(false);
+  d = updateTask(d, "t1", { status: "done" }, D13);
+  expect(todayItems(d, "2027-01-13")[0].done).toBe(true);
+});
+
+it("終えた日を控えていない前からの分も、直したときにまた出ない", () => {
+  let d = toggleTodo(addTodo(base(), { task_id: "t1" }, D12, "a"), "a", D12);
+  d = { ...d, todos: d.todos.map((t) => ({ ...t, done_on: null })) };
+  expect(todayItems(d, "2027-01-12")).toHaveLength(1);
+  expect(todayItems(updateTask(d, "t1", { title: "直した" }, D13), "2027-01-13")).toEqual([]);
+});

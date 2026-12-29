@@ -430,3 +430,9 @@ describe("子タスクの表への貼り付け", () => {
     expect(notes).toHaveLength(1);
   });
 });
+
+it("年を打っている途中の値は、予定の日付として扱わない", async () => {
+  const { isPlanDate } = await import("@/lib/dates");
+  expect(["0002-01-15", "0202-01-15", "2027-02-30", "", "20270-01-15"].some(isPlanDate)).toBe(false);
+  expect(isPlanDate("2027-01-15")).toBe(true);
+});
